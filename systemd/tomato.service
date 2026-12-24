@@ -1,0 +1,15 @@
+[Unit]
+Description=Tomato API
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/tomato
+EnvironmentFile=/home/ubuntu/tomato/.env
+ExecStart=/home/ubuntu/tomato/target/release/tomato
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
