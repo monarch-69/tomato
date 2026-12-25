@@ -1,6 +1,3 @@
-use std::io;
-
-use actix_files::NamedFile;
 use actix_web::{HttpRequest, HttpResponse, Responder, get, http::StatusCode, web::Data, routes, Result};
 use serde_json::json;
 
@@ -40,7 +37,9 @@ pub async fn health_check(
 #[get("/")]
 #[get("/home")]
 #[get("/index")]
-pub async fn index() -> Result<NamedFile>
+pub async fn index() -> impl Responder
 {
-    Ok(actix_files::NamedFile::open(".static/index.html")?)
+    HttpResponse::Ok()
+        .content_type("text/html; charset=utf-8")
+        .body(include_str!("../static/index.html"))
 }
