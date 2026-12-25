@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tomato — AccioJobs India AI Open</title>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1.5rem;
+    background: linear-gradient(160deg, #3b3b3b 0%, #232323 50%, #121212 100%);
+    color: #f2f2f2; font-family: 'Fredoka', sans-serif; text-align: center;
+  }
+  main { width: min(720px, 100%); }
+  h1 { font-size: clamp(3.5rem, 12vw, 7rem); color: #ff6347; line-height: 1.1; }
+  h1 span { display: inline-block; text-shadow: 0 6px 0 rgba(0,0,0,.35), 0 14px 24px rgba(0,0,0,.55); }
+  p { margin-top: .5rem; font-size: clamp(1.05rem, 3vw, 1.4rem); text-shadow: 0 3px 8px rgba(0,0,0,.7); }
+  #stage { display: block; width: 100%; height: auto; margin-top: 1.5rem; border-radius: 20px; box-shadow: 0 20px 50px rgba(0,0,0,.55); }
+  button { margin-top: 1rem; background: none; border: 1px solid #666; color: #ccc; border-radius: 99px; padding: .35rem 1.1rem; font: inherit; cursor: pointer; }
+  .line :is(circle, ellipse, path) { fill: #171717; stroke: #f2f2f2; stroke-width: 2.5px; }
+  .line .spin, .line path.limb { fill: none; }
+  .line path.core { stroke: #171717; }
+  .dusk :is(circle, ellipse, path) { fill: #141010; stroke: #141010; }
+  .dusk path.limb { fill: none; }
+  .dusk path.spin { stroke: #ff8a5b; }
+</style>
+</head>
+<body>
+<main>
+  <h1 aria-label="Tomato"></h1>
+  <p>AccioJobs India AI Open</p>
+  <svg id="stage" viewBox="0 0 600 400" role="img" aria-label="Animation of a rider on a motorbike">
+    <defs><clipPath id="wipe"><circle cx="300" cy="260" r="0"/></clipPath></defs>
+    <defs id="source">
+<g id="art" >
+    <!-- wheels -->
+    <g fill="#1b1b1b" stroke="#6e6e6e" stroke-width="4">
+      <circle cx="180" cy="304" r="52"/><circle cx="430" cy="304" r="52"/>
+    </g>
+    <g fill="#cfcfcf"><circle cx="180" cy="304" r="27"/><circle cx="430" cy="304" r="27"/></g>
+    <path class="spin" d="M156 304h48M180 280v48M163 287l34 34M197 287l-34 34" stroke="#555" stroke-width="3" fill="none"/><path class="spin" d="M406 304h48M430 280v48M413 287l34 34M447 287l-34 34" stroke="#555" stroke-width="3" fill="none"/>
+    <g fill="#555"><circle cx="180" cy="304" r="10"/><circle cx="430" cy="304" r="10"/></g>
+
+    <g class="bob">
+    <!-- bike -->
+    <path d="M180 304l80-6" stroke="#777" stroke-width="12" stroke-linecap="round"/>
+    <path d="M150 320h90" stroke="#bdbdbd" stroke-width="14" stroke-linecap="round"/>
+    <path d="M232 262h120l26 24-32 46h-88z" fill="#4a4a4a"/>
+    <circle cx="290" cy="304" r="22" fill="#9a9a9a"/>
+    <path d="M430 304L388 200" stroke="#bdbdbd" stroke-width="12" stroke-linecap="round"/>
+    <path d="M122 270q22-42 84-34l64 8q28-22 74-10l40 20-30 38q-50 14-100-12l-52-4q-40-14-80-6z" fill="#e5533d"/>
+    <path d="M186 232q34-10 90 8l-8 14q-44 2-82-10z" fill="#262626"/>
+    <path d="M374 244q50-18 96 30l-14 6q-36-28-74-14z" fill="#e5533d"/>
+    <path d="M378 196l34 6-8 30-26-8z" fill="#e5533d"/>
+    <ellipse cx="408" cy="214" rx="7" ry="11" fill="#fff2b3"/>
+
+    <!-- rider -->
+    <path d="M236 228L322 240L318 318" fill="none" stroke="#5b5b60" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M304 316h28q18 2 22 18h-50z" fill="#232452"/>
+    <path d="M218 232q4-62 52-106q24-14 44 6q4 26-18 46l-28 62q-28 8-50-8z" fill="#f7f7f7"/>
+    <path d="M293 143L322 196L378 196" fill="none" stroke="#e4e4e4" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="383" cy="196" r="10" fill="#f6b8a6"/>
+    <path d="M374 192l22-12" stroke="#222" stroke-width="7" stroke-linecap="round"/>
+    <path d="M296 128l8-18 18 10-8 16z" fill="#f6b8a6"/>
+    <circle cx="321" cy="101" r="23" fill="#f6b8a6"/>
+    <path d="M292 104q-22 8-48 0q22 26 54 18z" fill="#141414"/>
+    <path d="M292 108q-6-46 33-47q33 2 33 34h-34l-8 24q-18 2-24-11z" fill="#ff6347"/>
+    <path d="M326 87h30v12h-30z" fill="#2b2b2b"/>
+    </g>
+    </g>
+    </defs>
+  </svg>
+  <button type="button">Pause</button>
+</main>
+<script>
+const NS = 'http://www.w3.org/2000/svg';
+const stage = document.getElementById('stage');
+const wipe = document.querySelector('#wipe circle');
+const art = document.getElementById('art');
+art.removeAttribute('id');
+art.querySelectorAll('path').forEach(p => { if (+p.getAttribute('stroke-width') >= 7) p.classList.add('limb'); });
+
+const make = (tag, attrs, parent) => {
+  const el = document.createElementNS(NS, tag);
+  for (const k in attrs) el.setAttribute(k, attrs[k]);
+  parent.appendChild(el);
+  return el;
+};
+const clamp = v => Math.min(Math.max(v, 0), 1);
+const easeInOut = t => t < .5 ? 4*t*t*t : 1 - (-2*t + 2) ** 3 / 2;
+const easeBack = t => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;   // slight overshoot, then settle
+
+// title letters drop in one by one
+const letters = [...'Tomato'].map(c => {
+  const span = document.querySelector('h1').appendChild(document.createElement('span'));
+  span.textContent = c;
+  span.setAttribute('aria-hidden', 'true');
+  return span;
+});
+
+const THEMES = [
+  { kind: 'flat', sky: '#2b2b2b', sun: '#f2f2f2', far: '#383838', near: '#454545', ground: '#1c1c1c' },
+  { kind: 'line', sky: '#171717', sun: 'none',    far: 'none',    near: 'none',    ground: '#171717' },
+  { kind: 'dusk', sky: '#c4483a', sun: '#ffc38a', far: '#8e3530', near: '#5a2427', ground: '#1d1213' },
+];
+
+// a row of buildings, drawn twice side by side so it can scroll forever
+function city(parent, heights, width, fill, stroke) {
+  const g = make('g', { fill, stroke, 'stroke-width': 1.5 }, parent);
+  for (let i = 0; i < heights.length * 2; i++)
+    make('rect', { x: i * width, y: 350 - heights[i % heights.length], width: width - 8, height: heights[i % heights.length], rx: 4 }, g);
+  return { g, span: heights.length * width };
+}
+
+const scenes = THEMES.map(th => {
+  const root = make('g', {}, stage);
+  make('rect', { width: 600, height: 400, fill: th.sky }, root);
+  const edge = th.kind === 'line' ? '#555' : 'none';
+  make('circle', { cx: 460, cy: 110, r: 46, fill: th.sun, stroke: edge }, root);
+  const far  = city(root, [120, 170, 95, 150, 110, 190, 130], 90, th.far, edge);
+  const near = city(root, [70, 100, 55, 85, 120, 65], 110, th.near, edge);
+  make('rect', { y: 350, width: 600, height: 50, fill: th.ground }, root);
+  const road = make('path', { d: 'M0 376H600', stroke: '#cfcfcf', 'stroke-width': 4, 'stroke-dasharray': '34 26', 'stroke-linecap': 'round' }, root);
+  const rider = art.cloneNode(true);
+  rider.classList.add(th.kind);
+  root.appendChild(rider);
+
+  if (th.kind === 'line') rider.querySelectorAll('path.limb').forEach(p => {
+    const w = +p.getAttribute('stroke-width');
+    const core = p.cloneNode();
+    core.classList.add('core');
+    p.style.strokeWidth = w + 'px';
+    core.style.strokeWidth = Math.max(w - 5, 2) + 'px';
+    p.after(core);
+  });
+  // the line scene draws itself, so every outline gets the same nominal length
+  const strokes = th.kind === 'line' ? [...rider.querySelectorAll('circle, ellipse, path')] : [];
+  strokes.forEach(el => { el.setAttribute('pathLength', 1); el.style.strokeDasharray = 1; });
+
+  return { root, far, near, road, rider, strokes,
+           bob: rider.querySelector('.bob'), spokes: rider.querySelectorAll('.spin') };
+});
+
+const SCENE = 5;   // seconds each style stays on screen
+let current = -1;
+
+function render(t) {
+  letters.forEach((el, i) => {
+    const k = clamp((t - i * .09) / .7);
+    el.style.opacity = clamp(k * 3);
+    el.style.transform = `translateY(${(1 - easeBack(k)) * -70 + Math.sin(t * 2 + i * .6) * 2.5}px)`;
+  });
+
+  const n = Math.floor(t / SCENE), local = t - n * SCENE, index = n % scenes.length;
+  if (index !== current) {                    // bring the next scene to the front
+    current = index;
+    const previous = (index + scenes.length - 1) % scenes.length;
+    scenes.forEach((s, i) => {
+      s.root.style.display = i === index || i === previous ? '' : 'none';
+      s.root.removeAttribute('clip-path');
+    });
+    stage.appendChild(scenes[index].root);
+  }
+  const open = n === 0 ? 1 : easeInOut(clamp(local / .9));   // circle wipe
+  if (open < 1) scenes[index].root.setAttribute('clip-path', 'url(#wipe)');
+  else scenes[index].root.removeAttribute('clip-path');
+  wipe.setAttribute('r', open * 480);
+
+  scenes.forEach((s, i) => {
+    if (s.root.style.display === 'none') return;
+    const age = i === index ? local : local + SCENE;
+    s.far.g.setAttribute('transform', `translate(${-(t * 25 % s.far.span)} 0)`);
+    s.near.g.setAttribute('transform', `translate(${-(t * 70 % s.near.span)} 0)`);
+    s.road.setAttribute('stroke-dashoffset', t * 220 % 60);
+    const drawing = s.strokes.length > 0;
+    // drives in from the left, except in the drawing scene where it is sketched in place
+    const x = drawing ? 0 : (easeBack(clamp(age / 1.6)) - 1) * 520;
+    s.rider.setAttribute('transform', `translate(${x + Math.sin(t * 1.3) * 8} 0)`);
+    s.bob.setAttribute('transform', `translate(0 ${Math.sin(t * 9) * 1.8})`);
+    s.spokes.forEach((p, w) => p.setAttribute('transform', `rotate(${t * 420 % 360} ${w ? 430 : 180} 304)`));
+    s.strokes.forEach(el => el.style.strokeDashoffset = 1 - easeInOut(clamp((age - .3) / 2.2)));
+  });
+}
+
+let time = 0, last = null, playing = true;
+function frame(now) {
+  if (last !== null && playing) time += Math.min((now - last) / 1000, .05);
+  last = now;
+  render(time);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+const button = document.querySelector('button');
+button.onclick = () => { playing = !playing; button.textContent = playing ? 'Pause' : 'Play'; };
+</script>
+</body>
+</html>

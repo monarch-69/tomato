@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+actix-files = "0.7.11"
 actix-web = "4.24.2"
 dotenvy = "0.15.7"
 redis = { version = "1.8.5", features = ["tokio-comp", "connection-manager"] }

@@ -1,4 +1,7 @@
-use actix_web::{HttpRequest, HttpResponse, Responder, get, http::StatusCode, web::Data};
+use std::io;
+
+use actix_files::NamedFile;
+use actix_web::{HttpRequest, HttpResponse, Responder, get, http::StatusCode, web::Data, routes, Result};
 use serde_json::json;
 
 use crate::state::AppState;
@@ -31,4 +34,13 @@ pub async fn health_check(
         "postgres": message.1,
         "redis": message.2
     }))
+}
+
+#[routes]
+#[get("/")]
+#[get("/home")]
+#[get("/index")]
+pub async fn index() -> Result<NamedFile>
+{
+    Ok(actix_files::NamedFile::open(".static/index.html")?)
 }

@@ -3,11 +3,11 @@ mod state;
 mod error;
 mod handler;
 
-use actix_web::{App, HttpResponse, HttpServer, web};
+use actix_web::{App, HttpServer, web};
 use dotenvy::dotenv;
 use actix_web::web::Data;
 use crate::config::{Config as MyAppConfig, json_config, path_config, query_config};
-use crate::handler::health_check;
+use crate::handler::{health_check, index};
 use crate::state::AppState;
 
 // Util functions for main
@@ -53,7 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
         .app_data(path_config)
         .app_data(query_config)
         .app_data(state.clone())
-        .route("/hello", web::get().to(HttpResponse::Ok))
+        .service(index)
         .service(health_check)
         .default_service(web::to(crate::error::url_not_found))
     )
