@@ -40,6 +40,17 @@ pub struct StatusReq {
     pub status: OrderStatus,
 }
 
+// Query of GET /api/riders/nearby?lat=..&lng=..&radius_km=..
+#[derive(Debug, Deserialize, Validate)]
+pub struct NearbyQuery {
+    #[validate(range(min = -90.0, max = 90.0))]
+    pub lat: f64,
+    #[validate(range(min = -180.0, max = 180.0))]
+    pub lng: f64,
+    #[validate(range(min = 0.1, max = 50.0))]
+    pub radius_km: Option<f64>,
+}
+
 // Body of POST /api/payments/webhook
 #[derive(Debug, Deserialize)]
 pub struct PaymentEvent {

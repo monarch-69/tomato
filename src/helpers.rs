@@ -1,4 +1,7 @@
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use hmac::{Hmac, KeyInit, Mac};
+use redis::aio::ConnectionManager;
 use rust_decimal::Decimal;
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
@@ -14,6 +17,18 @@ use crate::{
 
 // A signed webhook older (or newer) than this is treated as a replay
 const SIGNATURE_TOLERANCE_SECS: i64 = 300;
+
+// Rider locations live only in Redis: a GEO set for "who is near" and a
+// sorted set of last-ping times (unix seconds) for "who is online".
+const GEO_KEY: &str = "riders:geo";
+const SEEN_KEY: &str = "riders:seen";
+pub const OFFLINE_AFTER_SECS: i64 = 60;
+// Redis GEO cannot store points closer to the poles than this
+pub const MAX_GEO_LAT: f64 = 85.051_128_78;
+
+pub fn now_secs() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
 
 // The columns of OrderRow. A macro (not a const) so concat! can build &'static str SQL, which sqlx 0.9 requires.
 macro_rules! cols {
@@ -304,6 +319,90 @@ pub async fn process_payment(pool: &PgPool, ev: &PaymentEvent) -> Result<(), App
     Ok(())
 }
 
+/// One ping = one atomic Redis round trip (GEOADD + ZADD). No Postgres write.
+pub async fn record_location(redis: &mut ConnectionManager, rider: Uuid, at: LatLng, now: i64) -> Result<(), AppError>
+{
+    let id = rider.to_string();
+    redis::pipe()
+        .atomic()
+        .cmd("GEOADD").arg(GEO_KEY).arg(at.lng).arg(at.lat).arg(&id).ignore()
+        .cmd("ZADD").arg(SEEN_KEY).arg(now).arg(&id).ignore()
+        .query_async::<()>(redis)
+        .await?;
+    Ok(())
+}
+
+/// Online riders within `radius_km` of `at`, nearest first, as (rider id, km away).
+pub async fn nearby_riders(
+    redis: &mut ConnectionManager,
+    at: LatLng,
+    radius_km: f64,
+    limit: usize,
+    now: i64,
+) -> Result<Vec<(Uuid, f64)>, AppError>
+{
+    let found: Vec<(String, f64)> = redis::cmd("GEOSEARCH")
+        .arg(GEO_KEY)
+        .arg("FROMLONLAT").arg(at.lng).arg(at.lat)
+        .arg("BYRADIUS").arg(radius_km).arg("km")
+        .arg("ASC").arg("COUNT").arg(limit)
+        .arg("WITHDIST")
+        .query_async(redis)
+        .await?;
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // Exact offline check here; the sweeper only tidies up, it may lag by a few seconds
+    let seen: Vec<Option<i64>> = redis::cmd("ZMSCORE")
+        .arg(SEEN_KEY)
+        .arg(found.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>())
+        .query_async(redis)
+        .await?;
+    Ok(found
+        .into_iter()
+        .zip(seen)
+        .filter(|(_, last)| last.is_some_and(|t| now - t <= OFFLINE_AFTER_SECS))
+        .filter_map(|((id, km), _)| Uuid::parse_str(&id).ok().map(|id| (id, km)))
+        .collect())
+}
+
+/// Removes riders silent for more than OFFLINE_AFTER_SECS from both sets. Returns how many.
+pub async fn sweep_offline(redis: &mut ConnectionManager, now: i64) -> Result<usize, AppError>
+{
+    // A Lua script runs atomically, so a rider who pings mid-sweep is never removed by mistake.
+    // shortcut: unpack() handles a few thousand ids per sweep, batch it beyond that
+    let script = redis::Script::new(
+        "local ids = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', ARGV[1])
+         if #ids > 0 then
+           redis.call('ZREM', KEYS[1], unpack(ids))
+           redis.call('ZREM', KEYS[2], unpack(ids))
+         end
+         return #ids",
+    );
+    let removed: usize = script
+        .key(GEO_KEY)
+        .key(SEEN_KEY)
+        .arg(now - OFFLINE_AFTER_SECS - 1)
+        .invoke_async(redis)
+        .await?;
+    Ok(removed)
+}
+
+/// Background task: sweep offline riders every 5 seconds, forever.
+pub async fn run_offline_sweeper(mut redis: ConnectionManager)
+{
+    let mut tick = actix_web::rt::time::interval(Duration::from_secs(5));
+    loop {
+        tick.tick().await;
+        match sweep_offline(&mut redis, now_secs()).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(riders = n, "marked riders offline"),
+            Err(e) => tracing::warn!(error = %e, "offline sweep failed"),
+        }
+    }
+}
+
 // Each test gets a fresh database with the migrations applied
 #[cfg(test)]
 mod tests {
@@ -367,6 +466,36 @@ mod tests {
         // and the restaurant can now accept it
         let accepted = change_status(&pool, &as_user(r, Role::Restaurant), row.id, OrderStatus::Accepted).await.unwrap();
         assert_eq!(accepted.status, "ACCEPTED");
+    }
+
+    // Uses Redis database 15 (REDIS_TEST_URL), which it wipes first. Needs a running Redis.
+    #[tokio::test]
+    async fn locations_nearby_and_offline() {
+        let url = std::env::var("REDIS_TEST_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+        let mut redis = ConnectionManager::new(redis::Client::open(url).unwrap()).await.unwrap();
+        redis::cmd("FLUSHDB").query_async::<()>(&mut redis).await.unwrap();
+
+        let (near, far, stale) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let now = 1_000_000;
+        record_location(&mut redis, near, LatLng { lat: 19.0700, lng: 72.8700 }, now).await.unwrap();
+        record_location(&mut redis, far, LatLng { lat: 19.1200, lng: 72.8700 }, now).await.unwrap(); // ~5.5 km north
+        record_location(&mut redis, stale, LatLng { lat: 19.0710, lng: 72.8700 }, now - 61).await.unwrap();
+
+        let found = nearby_riders(&mut redis, HOME, 3.0, 10, now).await.unwrap();
+        let ids: Vec<Uuid> = found.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, vec![near], "only the near, online rider");
+        assert!(found[0].1 < 0.01, "distance is in km");
+
+        // A ping brings the stale rider back online, and moves the near rider (latest ping wins)
+        record_location(&mut redis, stale, LatLng { lat: 19.0710, lng: 72.8700 }, now).await.unwrap();
+        record_location(&mut redis, near, LatLng { lat: 19.0750, lng: 72.8700 }, now).await.unwrap();
+        let ids: Vec<Uuid> = nearby_riders(&mut redis, HOME, 3.0, 10, now).await.unwrap().into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, vec![stale, near], "nearest first");
+
+        // 61 s later nobody has pinged: the search hides them, the sweep removes them
+        assert!(nearby_riders(&mut redis, HOME, 10.0, 10, now + 61).await.unwrap().is_empty());
+        assert_eq!(sweep_offline(&mut redis, now + 61).await.unwrap(), 3);
+        assert_eq!(redis::cmd("ZCARD").arg(GEO_KEY).query_async::<i64>(&mut redis).await.unwrap(), 0);
     }
 
     #[sqlx::test]

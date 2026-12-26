@@ -1,6 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use actix_web::{HttpRequest, HttpResponse, Responder, get, http::StatusCode, post, routes, web::{Bytes, Data, Json, Path}};
+use actix_web::{HttpRequest, HttpResponse, Responder, get, http::StatusCode, post, routes, web::{Bytes, Data, Json, Path, Query}};
 use serde_json::json;
 use uuid::Uuid;
 use validator::Validate;
@@ -9,8 +7,12 @@ use crate::{
     auth::{AuthUser, Role},
     config::AppState,
     error::AppError,
-    helpers::{change_status, check_restaurant_exists, fetch_order, get_total, handle_dropoff, insert_order, process_payment, request_hash, verify_signature},
-    schemas::{Order, PaymentEvent, StatusReq},
+    geo::LatLng,
+    helpers::{
+        change_status, check_restaurant_exists, fetch_order, get_total, handle_dropoff, insert_order, nearby_riders,
+        now_secs, process_payment, record_location, request_hash, verify_signature, MAX_GEO_LAT,
+    },
+    schemas::{NearbyQuery, Order, PaymentEvent, StatusReq},
 };
 
 #[get("/health")]
@@ -108,12 +110,48 @@ pub async fn payment_webhook(
         .get("X-Signature")
         .and_then(|v| v.to_str().ok())
         .ok_or(AppError::Unauthorized)?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| AppError::Internal(e.to_string()))?.as_secs() as i64;
-    verify_signature(&state.webhook_secret, signature, &body, now)?;
+    verify_signature(&state.webhook_secret, signature, &body, now_secs())?;
 
     let event: PaymentEvent = serde_json::from_slice(&body).map_err(|e| AppError::Validation(e.to_string()))?;
     process_payment(&state.db_conn_pool, &event).await?;
     Ok(HttpResponse::Ok().json(json!({ "received": true })))
+}
+
+#[post("/api/riders/{id}/location")]
+pub async fn rider_location(
+    auth: AuthUser,
+    id: Path<Uuid>,
+    body: Json<LatLng>,
+    state: Data<AppState>
+) -> Result<HttpResponse, AppError>
+{
+    auth.require(&[Role::Rider])?;
+    let rider = id.into_inner();
+    if auth.id != rider {
+        return Err(AppError::Forbidden); // a rider may only report their own location
+    }
+    body.validate().map_err(|e| AppError::Validation(e.to_string()))?;
+    if body.lat.abs() > MAX_GEO_LAT {
+        return Err(AppError::Validation(format!("lat must be within ±{MAX_GEO_LAT}")));
+    }
+    record_location(&mut state.redis_conn_man.clone(), rider, *body, now_secs()).await?;
+    Ok(HttpResponse::Ok().json(json!({ "rider_id": rider, "online": true })))
+}
+
+// Ops view of online riders near a point; dispatch uses the same nearby_riders()
+#[get("/api/riders/nearby")]
+pub async fn riders_nearby(
+    auth: AuthUser,
+    query: Query<NearbyQuery>,
+    state: Data<AppState>
+) -> Result<HttpResponse, AppError>
+{
+    auth.require(&[Role::Admin])?;
+    query.validate().map_err(|e| AppError::Validation(e.to_string()))?;
+    let at = LatLng { lat: query.lat, lng: query.lng };
+    let found = nearby_riders(&mut state.redis_conn_man.clone(), at, query.radius_km.unwrap_or(3.0), 50, now_secs()).await?;
+    let riders: Vec<_> = found.iter().map(|(id, km)| json!({ "rider_id": id, "distance_km": km })).collect();
+    Ok(HttpResponse::Ok().json(json!({ "riders": riders })))
 }
 
 #[routes]
