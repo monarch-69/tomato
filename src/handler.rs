@@ -1,4 +1,6 @@
-use actix_web::{HttpRequest, HttpResponse, Responder, get, http::StatusCode, post, routes, web::{Data, Json, Path}};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use actix_web::{HttpRequest, HttpResponse, Responder, get, http::StatusCode, post, routes, web::{Bytes, Data, Json, Path}};
 use serde_json::json;
 use uuid::Uuid;
 use validator::Validate;
@@ -7,8 +9,8 @@ use crate::{
     auth::{AuthUser, Role},
     config::AppState,
     error::AppError,
-    helpers::{change_status, check_restaurant_exists, fetch_order, get_total, handle_dropoff, insert_order, request_hash},
-    schemas::{Order, StatusReq},
+    helpers::{change_status, check_restaurant_exists, fetch_order, get_total, handle_dropoff, insert_order, process_payment, request_hash, verify_signature},
+    schemas::{Order, PaymentEvent, StatusReq},
 };
 
 #[get("/health")]
@@ -91,6 +93,27 @@ pub async fn update_order_status(
 {
     let order = change_status(&state.db_conn_pool, &auth, id.into_inner(), body.status).await?;
     Ok(HttpResponse::Ok().json(order))
+}
+
+#[post("/api/payments/webhook")]
+pub async fn payment_webhook(
+    req: HttpRequest,
+    body: Bytes,
+    state: Data<AppState>
+) -> Result<HttpResponse, AppError>
+{
+    // Raw bytes, not Json: the signature covers the body exactly as sent
+    let signature = req
+        .headers()
+        .get("X-Signature")
+        .and_then(|v| v.to_str().ok())
+        .ok_or(AppError::Unauthorized)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| AppError::Internal(e.to_string()))?.as_secs() as i64;
+    verify_signature(&state.webhook_secret, signature, &body, now)?;
+
+    let event: PaymentEvent = serde_json::from_slice(&body).map_err(|e| AppError::Validation(e.to_string()))?;
+    process_payment(&state.db_conn_pool, &event).await?;
+    Ok(HttpResponse::Ok().json(json!({ "received": true })))
 }
 
 #[routes]

@@ -2442,6 +2442,7 @@ dependencies = [
  "actix-web",
  "dotenvy",
  "hex",
+ "hmac",
  "jsonwebtoken",
  "rand 0.10.5",
  "redis",

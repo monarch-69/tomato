@@ -12,7 +12,8 @@ use crate::error::AppError;
 pub struct AppState {
     pub db_conn_pool: PgPool,
     pub redis_conn_man: ConnectionManager,
-    pub jwt: JwtKeys
+    pub jwt: JwtKeys,
+    pub webhook_secret: String
 }
 
 impl AppState
@@ -31,7 +32,7 @@ impl AppState
         let redis_conn_man: ConnectionManager = ConnectionManager::new(redis_client).await?;
         let jwt : JwtKeys = JwtKeys::new(&config.jwt_secret)?;
 
-        Ok(AppState { db_conn_pool, redis_conn_man, jwt })
+        Ok(AppState { db_conn_pool, redis_conn_man, jwt, webhook_secret: config.webhook_secret.clone() })
     }
 }
 
@@ -42,6 +43,7 @@ pub struct Config {
     pub db_url: String,
     pub redis_url: String,
     pub jwt_secret: String,
+    pub webhook_secret: String,
     pub db_max_conn: u32,
     pub port: u16,
     pub eval_enabled: bool
@@ -63,10 +65,11 @@ impl Config
         let db_max_conn: u32 = db_max_conn_str.parse::<u32>()
                                 .map_err(|_| "error reading DB_MAX_CONNECTIONS, check the value")?;
         let jwt_secret: String = var("JWT_SECRET").map_err(|err| err.to_string())?;
+        let webhook_secret: String = var("WEBHOOK_SECRET").map_err(|_| "WEBHOOK_SECRET is missing".to_string())?;
         let eval_enabled_str: String = var("EVAL_ENABLED").unwrap_or_else(|_| "false".to_string());
         let eval_enabled: bool = eval_enabled_str == "true";
 
-        Ok(Config { host, log_level, db_url, redis_url, db_max_conn, port, jwt_secret, eval_enabled })
+        Ok(Config { host, log_level, db_url, redis_url, db_max_conn, port, jwt_secret, webhook_secret, eval_enabled })
     }
 }
 

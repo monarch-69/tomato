@@ -12,7 +12,7 @@ use actix_web::{App, HttpServer, web};
 use dotenvy::dotenv;
 use actix_web::web::Data;
 use crate::config::{Config as MyAppConfig, json_config, path_config, query_config};
-use crate::handler::{create_order, health_check, index, show_order, update_order_status};
+use crate::handler::{create_order, health_check, index, payment_webhook, show_order, update_order_status};
 use crate::config::AppState;
 
 // Util functions for main
@@ -64,6 +64,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
         .service(create_order)
         .service(show_order)
         .service(update_order_status)
+        .service(payment_webhook)
         .configure(|c| if config.eval_enabled { evals::routes(c); })
         .default_service(web::to(crate::error::url_not_found))
     )

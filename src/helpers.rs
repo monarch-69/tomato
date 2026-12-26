@@ -1,3 +1,4 @@
+use hmac::{Hmac, KeyInit, Mac};
 use rust_decimal::Decimal;
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
@@ -7,9 +8,12 @@ use crate::{
     auth::{AuthUser, Role},
     error::AppError,
     geo::LatLng,
-    schemas::{Item, Order, OrderRow},
+    schemas::{Item, Order, OrderRow, PaymentEvent},
     state::{allowed_roles, OrderStatus},
 };
+
+// A signed webhook older (or newer) than this is treated as a replay
+const SIGNATURE_TOLERANCE_SECS: i64 = 300;
 
 // The columns of OrderRow. A macro (not a const) so concat! can build &'static str SQL, which sqlx 0.9 requires.
 macro_rules! cols {
@@ -216,10 +220,166 @@ pub async fn change_status(pool: &PgPool, auth: &AuthUser, id: Uuid, to: OrderSt
     Ok(updated)
 }
 
+/// Checks `X-Signature: t=<unix secs>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`.
+pub fn verify_signature(secret: &str, header: &str, body: &[u8], now: i64) -> Result<(), AppError>
+{
+    let mut t = None;
+    let mut sigs = Vec::new();
+    for part in header.split(',') {
+        match part.trim().split_once('=') {
+            Some(("t", v)) => t = Some(v),
+            Some(("v1", v)) => sigs.push(v),
+            _ => {}
+        }
+    }
+    let t = t.ok_or(AppError::Unauthorized)?;
+    let sent_at: i64 = t.parse().map_err(|_| AppError::Unauthorized)?;
+    if (now - sent_at).abs() > SIGNATURE_TOLERANCE_SECS {
+        return Err(AppError::Unauthorized);
+    }
+
+    // Sign exactly the bytes we received, with t exactly as sent
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).map_err(|e| AppError::Internal(e.to_string()))?;
+    mac.update(t.as_bytes());
+    mac.update(b".");
+    mac.update(body);
+
+    // verify_slice compares in constant time, so timing leaks nothing about the right signature
+    let valid = sigs.iter().any(|s| hex::decode(s).is_ok_and(|sig| mac.clone().verify_slice(&sig).is_ok()));
+    if valid { Ok(()) } else { Err(AppError::Unauthorized) }
+}
+
+/// Records the event once; a repeated event id is rejected and changes nothing.
+pub async fn process_payment(pool: &PgPool, ev: &PaymentEvent) -> Result<(), AppError>
+{
+    if ev.id.is_empty() || ev.id.len() > 255 {
+        return Err(AppError::Validation("event id must be 1-255 chars".into()));
+    }
+    let mut tx = pool.begin().await?;
+
+    let total: Decimal = sqlx::query_scalar("SELECT total FROM orders WHERE id = $1")
+        .bind(ev.data.order_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("order not found".into()))?;
+    if total != ev.data.amount {
+        tracing::warn!(order = %ev.data.order_id, %total, amount = %ev.data.amount, "payment amount differs from order total");
+    }
+
+    // The primary key on event_id makes this the replay check
+    let first_time = sqlx::query(
+        "INSERT INTO payment_events (event_id, order_id, type, amount)
+         VALUES ($1, $2, $3, $4) ON CONFLICT (event_id) DO NOTHING",
+    )
+    .bind(&ev.id)
+    .bind(ev.data.order_id)
+    .bind(&ev.kind)
+    .bind(ev.data.amount)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected() == 1;
+    if !first_time {
+        return Err(conflict("DUPLICATE_EVENT", "this event was already processed"));
+    }
+
+    if ev.kind == "payment.succeeded" {
+        let paid = sqlx::query(
+            "UPDATE orders SET payment_status = 'PAID', updated_at = now()
+             WHERE id = $1 AND payment_status = 'PENDING'",
+        )
+        .bind(ev.data.order_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if paid == 1 {
+            sqlx::query("INSERT INTO order_events (order_id, status, note) VALUES ($1, 'PAID', $2)")
+                .bind(ev.data.order_id)
+                .bind(&ev.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+
+    tx.commit().await?;
+    Ok(())
+}
+
 // Each test gets a fresh database with the migrations applied
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schemas::PaymentData;
+
+    const SECRET: &str = "whsec_aiopen_r2_test";
+
+    fn sign(secret: &str, t: i64, body: &[u8]) -> String {
+        let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(format!("{t}.").as_bytes());
+        mac.update(body);
+        format!("t={t},v1={}", hex::encode(mac.finalize().into_bytes()))
+    }
+
+    fn paid_event(id: &str, order_id: Uuid, kind: &str) -> PaymentEvent {
+        PaymentEvent {
+            id: id.into(),
+            kind: kind.into(),
+            data: PaymentData { order_id, amount: Decimal::new(24000, 2) },
+        }
+    }
+
+    #[test]
+    fn valid_signature_passes() {
+        let body = br#"{"id":"evt_1"}"#;
+        assert!(verify_signature(SECRET, &sign(SECRET, 1000, body), body, 1000).is_ok());
+    }
+
+    #[test]
+    fn forged_or_tampered_signatures_fail() {
+        let body = br#"{"id":"evt_1"}"#;
+        let wrong_secret = sign("whsec_other", 1000, body);
+        let tampered_body = sign(SECRET, 1000, br#"{"id":"evt_2"}"#);
+        for header in [wrong_secret.as_str(), tampered_body.as_str(), "t=1000", "v1=abcd", "garbage", "t=1000,v1=zz"] {
+            assert!(matches!(verify_signature(SECRET, header, body, 1000), Err(AppError::Unauthorized)), "{header}");
+        }
+    }
+
+    #[test]
+    fn old_or_future_timestamps_fail() {
+        let body = br#"{"id":"evt_1"}"#;
+        let header = sign(SECRET, 1000, body);
+        assert!(verify_signature(SECRET, &header, body, 1000 + 301).is_err());
+        assert!(verify_signature(SECRET, &header, body, 1000 - 301).is_err());
+        assert!(verify_signature(SECRET, &header, body, 1000 + 300).is_ok());
+    }
+
+    #[sqlx::test]
+    async fn payment_marks_order_paid_once(pool: PgPool) {
+        let (c, r) = (user(&pool, "customer").await, user(&pool, "restaurant").await);
+        let (row, _) = place(&pool, c, &sample(r, 2), "k").await.unwrap();
+        let ev = paid_event("evt_1", row.id, "payment.succeeded");
+
+        process_payment(&pool, &ev).await.unwrap();
+        let replay = process_payment(&pool, &ev).await;
+
+        assert!(matches!(replay, Err(AppError::Conflict { code: "DUPLICATE_EVENT", .. })));
+        assert_eq!(count(&pool, "SELECT count(*) FROM orders WHERE payment_status = 'PAID'").await, 1);
+        assert_eq!(count(&pool, "SELECT count(*) FROM order_events WHERE status = 'PAID'").await, 1);
+        // and the restaurant can now accept it
+        let accepted = change_status(&pool, &as_user(r, Role::Restaurant), row.id, OrderStatus::Accepted).await.unwrap();
+        assert_eq!(accepted.status, "ACCEPTED");
+    }
+
+    #[sqlx::test]
+    async fn failed_payment_or_unknown_order_changes_nothing(pool: PgPool) {
+        let (c, r) = (user(&pool, "customer").await, user(&pool, "restaurant").await);
+        let (row, _) = place(&pool, c, &sample(r, 2), "k").await.unwrap();
+
+        process_payment(&pool, &paid_event("evt_f", row.id, "payment.failed")).await.unwrap();
+        assert_eq!(count(&pool, "SELECT count(*) FROM orders WHERE payment_status = 'PAID'").await, 0);
+
+        let unknown = process_payment(&pool, &paid_event("evt_x", Uuid::now_v7(), "payment.succeeded")).await;
+        assert!(matches!(unknown, Err(AppError::NotFound(_))));
+    }
 
     const HOME: LatLng = LatLng { lat: 19.07, lng: 72.87 };
 

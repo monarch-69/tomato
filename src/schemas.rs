@@ -40,6 +40,21 @@ pub struct StatusReq {
     pub status: OrderStatus,
 }
 
+// Body of POST /api/payments/webhook
+#[derive(Debug, Deserialize)]
+pub struct PaymentEvent {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub data: PaymentData,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PaymentData {
+    pub order_id: Uuid,
+    pub amount: Decimal,
+}
+
 // One order as stored, and as returned by every order endpoint
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct OrderRow {
