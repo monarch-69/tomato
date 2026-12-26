@@ -1,8 +1,39 @@
 #[allow(unused)]
 
 use actix_web::web::{JsonConfig, PathConfig, QueryConfig};
+use sqlx::postgres::{PgPool, PgPoolOptions};
+use std::time::Duration;
+use redis::{Client, aio::ConnectionManager};
 
+use crate::auth::JwtKeys;
 use crate::error::AppError;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db_conn_pool: PgPool,
+    pub redis_conn_man: ConnectionManager,
+    pub jwt: JwtKeys
+}
+
+impl AppState
+{
+    pub async fn create(config: &Config) -> Result<Self, Box<dyn std::error::Error>>
+    {
+        // First initialize postgres pool
+        let db_conn_pool: PgPool = PgPoolOptions::new()
+            .max_connections(config.db_max_conn)
+            .acquire_timeout(Duration::from_secs(3))
+            .connect(&config.db_url)
+            .await?;
+
+        // Now initalizing redis client and then connection manager
+        let redis_client: Client = Client::open(config.redis_url.as_str())?;
+        let redis_conn_man: ConnectionManager = ConnectionManager::new(redis_client).await?;
+        let jwt : JwtKeys = JwtKeys::new(&config.jwt_secret)?;
+
+        Ok(AppState { db_conn_pool, redis_conn_man, jwt })
+    }
+}
 
 pub struct Config {
     // for the server / app config
@@ -10,8 +41,10 @@ pub struct Config {
     pub log_level: String,
     pub db_url: String,
     pub redis_url: String,
+    pub jwt_secret: String,
     pub db_max_conn: u32,
-    pub port: u16
+    pub port: u16,
+    pub eval_enabled: bool
 }
 
 impl Config
@@ -29,8 +62,11 @@ impl Config
         let db_max_conn_str: String = var("DB_MAX_CONNECTIONS").unwrap_or_else(|_| 20.to_string());
         let db_max_conn: u32 = db_max_conn_str.parse::<u32>()
                                 .map_err(|_| "error reading DB_MAX_CONNECTIONS, check the value")?;
-        
-        Ok(Config { host, log_level, db_url, redis_url, db_max_conn, port })
+        let jwt_secret: String = var("JWT_SECRET").map_err(|err| err.to_string())?;
+        let eval_enabled_str: String = var("EVAL_ENABLED").unwrap_or_else(|_| "false".to_string());
+        let eval_enabled: bool = eval_enabled_str == "true";
+
+        Ok(Config { host, log_level, db_url, redis_url, db_max_conn, port, jwt_secret, eval_enabled })
     }
 }
 

@@ -28,7 +28,7 @@ impl AppError
             Self::Unauthorized => "UNAUTHORIZED_ACCESS",
             Self::Forbidden => "FORBIDDEN_CONTENT",
             Self::NotFound(_) => "NOT_FOUND",
-            Self::Conflict{ .. } => "ILLEGAL_TRANSITION",
+            Self::Conflict{ code, .. } => *code,
             Self::Internal(_) => "INTERNAL_SERVER_ERROR"
         }
     }

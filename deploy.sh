@@ -2,7 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 git pull --ff-only
-docker compose up -d postgres redis
+docker compose up --wait -d postgres redis
+sqlx migrate run
 cargo build --release
 sudo systemctl restart tomato
 sleep 2

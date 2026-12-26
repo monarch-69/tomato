@@ -1,14 +1,19 @@
 mod config;
-mod state;
 mod error;
 mod handler;
+mod auth;
+mod evals;
+mod state;
+mod schemas;
+mod geo;
+mod helpers;
 
 use actix_web::{App, HttpServer, web};
 use dotenvy::dotenv;
 use actix_web::web::Data;
 use crate::config::{Config as MyAppConfig, json_config, path_config, query_config};
-use crate::handler::{health_check, index};
-use crate::state::AppState;
+use crate::handler::{create_order, health_check, index, show_order, update_order_status};
+use crate::config::AppState;
 
 // Util functions for main
 // enable tracing
@@ -47,14 +52,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
     let app_state_init: AppState = get_app_state(&config).await?;
     // Spinning up the web server with the app data
     let state = Data::new(app_state_init);
+    
     HttpServer::new(move || 
         App::new()
-        .app_data(json_config)
-        .app_data(path_config)
-        .app_data(query_config)
+        .app_data(json_config())
+        .app_data(path_config())
+        .app_data(query_config())
         .app_data(state.clone())
         .service(index)
         .service(health_check)
+        .service(create_order)
+        .service(show_order)
+        .service(update_order_status)
+        .configure(|c| if config.eval_enabled { evals::routes(c); })
         .default_service(web::to(crate::error::url_not_found))
     )
     .bind((config.host.as_str(), config.port))?

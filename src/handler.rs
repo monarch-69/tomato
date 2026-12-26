@@ -1,13 +1,18 @@
-use actix_web::{HttpRequest, HttpResponse, Responder, get, http::StatusCode, web::Data, routes, Result};
+use actix_web::{HttpRequest, HttpResponse, Responder, get, http::StatusCode, post, routes, web::{Data, Json, Path}};
 use serde_json::json;
+use uuid::Uuid;
+use validator::Validate;
 
-use crate::state::AppState;
+use crate::{
+    auth::{AuthUser, Role},
+    config::AppState,
+    error::AppError,
+    helpers::{change_status, check_restaurant_exists, fetch_order, get_total, handle_dropoff, insert_order, request_hash},
+    schemas::{Order, StatusReq},
+};
 
 #[get("/health")]
-pub async fn health_check(
-    _req: HttpRequest,
-    state: Data<AppState>
-) ->impl Responder
+pub async fn health_check(state: Data<AppState>) -> impl Responder
 {
     let pgrs_health = sqlx::query("SELECT 1")
         .execute(&state.db_conn_pool)
@@ -31,6 +36,61 @@ pub async fn health_check(
         "postgres": message.1,
         "redis": message.2
     }))
+}
+
+#[post("/api/orders")]
+pub async fn create_order(
+    req: HttpRequest,
+    auth: AuthUser,
+    body: Json<Order>,
+    state: Data<AppState>
+) -> Result<HttpResponse, AppError>
+{
+    auth.require(&[Role::Customer])?;
+    // Json only parses; the validator rules run only when called
+    body.validate().map_err(|e| AppError::Validation(e.to_string()))?;
+    let key = req
+        .headers()
+        .get("Idempotency-Key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|k| !k.is_empty() && k.len() <= 255)
+        .ok_or_else(|| AppError::Validation("Idempotency-Key header is required (1-255 chars)".into()))?;
+
+    let pool = &state.db_conn_pool;
+    check_restaurant_exists(pool, body.restaurant_id).await?;
+    let hash = request_hash(&body)?; // the body as sent, before dropoff is filled in
+    let dropoff = handle_dropoff(pool, &body, auth.id).await?;
+    let (order, is_new) = insert_order(pool, auth.id, &body, key, &hash, get_total(&body.items), dropoff).await?;
+
+    let mut resp = HttpResponse::Created();
+    if !is_new {
+        resp.insert_header(("Idempotent-Replayed", "true"));
+    }
+    Ok(resp.json(order))
+}
+
+#[get("/api/orders/{id}")]
+pub async fn show_order(
+    auth: AuthUser,
+    id: Path<Uuid>,
+    state: Data<AppState>
+) -> Result<HttpResponse, AppError>
+{
+    let order = fetch_order(&state.db_conn_pool, &auth, id.into_inner()).await?;
+    Ok(HttpResponse::Ok().json(order))
+}
+
+#[post("/api/orders/{id}/status")]
+pub async fn update_order_status(
+    auth: AuthUser,
+    id: Path<Uuid>,
+    body: Json<StatusReq>,
+    state: Data<AppState>
+) -> Result<HttpResponse, AppError>
+{
+    let order = change_status(&state.db_conn_pool, &auth, id.into_inner(), body.status).await?;
+    Ok(HttpResponse::Ok().json(order))
 }
 
 #[routes]

@@ -3,12 +3,12 @@ set -euo pipefail
 
 commit_message=$1-
 
-echo "Intiating push...\n"
-echo "current status...\n"
+echo "Intiating push..."
+echo "current status..."
 git status
 echo "git add .\n"
 git add .
-echo "git commit -m $commit_message\n"
+echo "git commit -m $commit_message"
 git commit -m "$commit_message"
-echo "git push -u origin master\n"
+echo "git push -u origin master"
 git push -u origin master
