@@ -1,0 +1,1433 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Tomato Live API",
+    "version": "1.0.0",
+    "description": "Order dispatch and live tracking backend (AccioJob India AI Open, Round 2).\n\nEvery error has the shape `{\"error\":{\"code\":\"...\",\"message\":\"...\"}}`. Tokens come from `POST /api/eval/actors`; send them as `Authorization: Bearer <token>`."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "example": "ILLEGAL_TRANSITION",
+                "description": "VALIDATION_ERROR, UNAUTHORIZED_ACCESS, FORBIDDEN_CONTENT, NOT_FOUND, ILLEGAL_TRANSITION, PAYMENT_REQUIRED, CONCURRENT_UPDATE, IDEMPOTENCY_KEY_REUSED, DUPLICATE_EVENT, OFFER_EXPIRED, ORDER_UNAVAILABLE, RIDER_AT_CAPACITY, INTERNAL_SERVER_ERROR"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "LatLng": {
+        "type": "object",
+        "required": [
+          "lat",
+          "lng"
+        ],
+        "properties": {
+          "lat": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90,
+            "example": 19.07
+          },
+          "lng": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180,
+            "example": 72.87
+          }
+        }
+      },
+      "Item": {
+        "type": "object",
+        "required": [
+          "name",
+          "qty",
+          "price"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "example": "Paneer roll"
+          },
+          "qty": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "example": 2
+          },
+          "price": {
+            "type": "number",
+            "exclusiveMinimum": true,
+            "minimum": 0,
+            "example": 120.5
+          }
+        }
+      },
+      "OrderCreate": {
+        "type": "object",
+        "required": [
+          "restaurant_id",
+          "items"
+        ],
+        "properties": {
+          "restaurant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            }
+          },
+          "dropoff": {
+            "$ref": "#/components/schemas/LatLng"
+          }
+        }
+      },
+      "Order": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "customer_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "restaurant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rider_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PLACED",
+              "ACCEPTED",
+              "READY",
+              "PICKED_UP",
+              "DELIVERED",
+              "CANCELLED"
+            ]
+          },
+          "payment_status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "PAID"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            }
+          },
+          "total": {
+            "type": "number",
+            "example": 241.0,
+            "description": "Computed by the server"
+          }
+        }
+      },
+      "StatusChange": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACCEPTED",
+              "READY",
+              "PICKED_UP",
+              "DELIVERED",
+              "CANCELLED"
+            ]
+          }
+        },
+        "description": "PLACED->ACCEPTED (restaurant, order must be PAID), ACCEPTED->READY (restaurant), READY->PICKED_UP and PICKED_UP->DELIVERED (assigned rider). Cancel: customer or restaurant from PLACED/ACCEPTED; admin from READY/PICKED_UP. Admin may make any legal move."
+      },
+      "ActorsRequest": {
+        "type": "object",
+        "required": [
+          "near"
+        ],
+        "properties": {
+          "riders": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000,
+            "default": 0
+          },
+          "restaurants": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000,
+            "default": 0
+          },
+          "customers": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000,
+            "default": 0
+          },
+          "near": {
+            "$ref": "#/components/schemas/LatLng"
+          },
+          "rider_capacity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "default": 2
+          }
+        }
+      },
+      "Actor": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "token": {
+            "type": "string"
+          }
+        }
+      },
+      "RiderActor": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "token": {
+            "type": "string"
+          },
+          "capacity": {
+            "type": "integer"
+          }
+        }
+      },
+      "ActorsResponse": {
+        "type": "object",
+        "properties": {
+          "riders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RiderActor"
+            }
+          },
+          "restaurants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Actor"
+            }
+          },
+          "customers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Actor"
+            }
+          }
+        }
+      },
+      "PaymentEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "data"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "evt_123"
+          },
+          "type": {
+            "type": "string",
+            "example": "payment.succeeded"
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "order_id",
+              "amount"
+            ],
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "amount": {
+                "type": "number",
+                "example": 241.0
+              }
+            }
+          }
+        }
+      },
+      "Offers": {
+        "type": "object",
+        "properties": {
+          "offers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "offer_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "order_id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Nearby": {
+        "type": "object",
+        "properties": {
+          "riders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "rider_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "distance_km": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      },
+      "TrackingUpdate": {
+        "type": "object",
+        "description": "data of an `update` event",
+        "properties": {
+          "type": {
+            "type": "string",
+            "example": "update"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "payment_status": {
+            "type": "string"
+          },
+          "rider_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "rider_location": {
+            "$ref": "#/components/schemas/LatLng"
+          },
+          "distance_km": {
+            "type": "number",
+            "nullable": true
+          },
+          "eta_seconds": {
+            "type": "integer",
+            "nullable": true,
+            "description": "null until a rider is assigned, 0 when delivered"
+          }
+        }
+      },
+      "TrackingStatus": {
+        "type": "object",
+        "description": "data of a `status` event (one per timeline row)",
+        "properties": {
+          "type": {
+            "type": "string",
+            "example": "status"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event": {
+            "type": "string",
+            "example": "READY",
+            "description": "PLACED, PAID, ACCEPTED, READY, OFFERED, NO_RIDER, ASSIGNED, PICKED_UP, DELIVERED, CANCELLED"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SupportAsk": {
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "example": "Why is my order late?",
+            "description": "Also accepted as `message` or `query`."
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Optional for customers (defaults to their latest order); required for admins."
+          }
+        }
+      },
+      "Delay": {
+        "type": "object",
+        "properties": {
+          "late": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "ON_TIME",
+              "PAYMENT_PENDING",
+              "RESTAURANT_NOT_ACCEPTING",
+              "RESTAURANT_SLOW",
+              "NO_RIDER_AVAILABLE",
+              "RIDER_SLOW_TO_PICKUP",
+              "DELIVERY_SLOW",
+              "DELIVERED",
+              "CANCELLED"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "minutes_in_stage": {
+            "type": "number"
+          }
+        }
+      },
+      "SupportAnswer": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "question": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "Always read from the database, never from the model."
+          },
+          "payment_status": {
+            "type": "string"
+          },
+          "eta_seconds": {
+            "type": "integer",
+            "nullable": true
+          },
+          "delay": {
+            "$ref": "#/components/schemas/Delay"
+          },
+          "answered_by": {
+            "type": "string",
+            "description": "Model that answered, or `rules` when no model was used."
+          },
+          "tools_used": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "get_order_status",
+                "get_live_tracking",
+                "get_order_timeline",
+                "classify_delay"
+              ]
+            }
+          }
+        }
+      },
+      "DelayReport": {
+        "type": "object",
+        "properties": {
+          "late_by_reason": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "order_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "late": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "minutes_in_stage": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Health of the API, Postgres and Redis",
+        "responses": {
+          "200": {
+            "description": "All healthy"
+          },
+          "503": {
+            "description": "Postgres or Redis is down"
+          }
+        }
+      }
+    },
+    "/api/eval/actors": {
+      "post": {
+        "tags": [
+          "test hooks"
+        ],
+        "summary": "Create test riders, restaurants and customers with tokens",
+        "description": "Only exists when the server runs with EVAL_ENABLED=true. Actors are placed within about 2 km of `near`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActorsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActorsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error (bad JSON, path, query or field)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/eval/admin-token": {
+      "get": {
+        "tags": [
+          "test hooks"
+        ],
+        "summary": "Create an admin and return its token",
+        "description": "Only exists when EVAL_ENABLED=true.",
+        "responses": {
+          "200": {
+            "description": "Admin id and token"
+          }
+        }
+      }
+    },
+    "/api/orders": {
+      "post": {
+        "tags": [
+          "orders"
+        ],
+        "summary": "Place an order (customer)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Idempotent: a retry with the same Idempotency-Key and body returns the same order (201, header Idempotent-Replayed: true). The same key with a different body is rejected (409 IDEMPOTENCY_KEY_REUSED). If `dropoff` is missing, the customer's saved location is used.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Order created (or replayed)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error (bad JSON, path, query or field)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong role, or not your resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or not yours)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (see the error code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orders/{id}": {
+      "get": {
+        "tags": [
+          "orders"
+        ],
+        "summary": "Get an order",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Visible to its customer, its restaurant, the assigned rider and admins; anyone else gets 404.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Order id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error (bad JSON, path, query or field)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or not yours)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orders/{id}/status": {
+      "post": {
+        "tags": [
+          "orders"
+        ],
+        "summary": "Move an order to its next status",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Order id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error (bad JSON, path, query or field)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong role, or not your resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or not yours)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (see the error code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orders/{id}/track": {
+      "get": {
+        "tags": [
+          "tracking"
+        ],
+        "summary": "Live tracking stream (Server-Sent Events)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "text/event-stream with two event types: `status` (one per timeline row, history first; schema TrackingStatus) and `update` (current status, rider location, distance and ETA whenever they change; schema TrackingUpdate). Closes after DELIVERED or CANCELLED. Also accepts `?token=` because browsers' EventSource cannot send headers.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Order id"
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Event stream",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or not yours)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/payments/webhook": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Signed payment webhook from the payment provider",
+        "description": "Header `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, \"<t>.<raw body>\")>`. Forged signatures and timestamps more than 5 minutes off get 401; an event id seen before gets 409 DUPLICATE_EVENT. payment.succeeded marks the order PAID so the restaurant can accept it.",
+        "parameters": [
+          {
+            "name": "X-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Processed"
+          },
+          "400": {
+            "description": "Validation error (bad JSON, path, query or field)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or not yours)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (see the error code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/riders/{id}/location": {
+      "post": {
+        "tags": [
+          "riders"
+        ],
+        "summary": "Rider location ping (every ~5 s)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Stored in Redis only (GEO set + last-seen time). Riders silent for 60 s go offline.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Rider id (must be the caller)"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LatLng"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored"
+          },
+          "400": {
+            "description": "Validation error (bad JSON, path, query or field)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong role, or not your resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/riders/nearby": {
+      "get": {
+        "tags": [
+          "riders"
+        ],
+        "summary": "Online riders near a point, nearest first (admin)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lat",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "lng",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "radius_km",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "default": 3
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Riders",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nearby"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error (bad JSON, path, query or field)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong role, or not your resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/riders/{id}/offers": {
+      "get": {
+        "tags": [
+          "dispatch"
+        ],
+        "summary": "A rider's live offers",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Rider id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Offers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Offers"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong role, or not your resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/riders/{id}/offers/{offerId}/accept": {
+      "post": {
+        "tags": [
+          "dispatch"
+        ],
+        "summary": "Accept an offer (within 30 s)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Assigns the order to this rider in one transaction: the offer must still be live, the order must have no rider, and the rider must have a free slot. Late accept -> 409 OFFER_EXPIRED. A retried accept returns the same order.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Rider id"
+          },
+          {
+            "name": "offerId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Offer id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Order now assigned to this rider",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong role, or not your resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or not yours)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (see the error code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/support/ask": {
+      "post": {
+        "tags": [
+          "support"
+        ],
+        "summary": "Ask about an order (AI with tool calls, rules fallback)",
+        "description": "Answers questions such as \"where is my order?\" and \"why is it late?\" from real order data. The model (Gemini, with fallback models in order) can only read the caller's order through four tools; an answer that used no tool is discarded. If every model fails, a rule-based answer is returned.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportAsk"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid question, or admin without order_id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only customers and admins",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Order not found or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/support/delays": {
+      "get": {
+        "tags": [
+          "support"
+        ],
+        "summary": "Ops: delay reason for every active order (admin)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelayReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admins only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

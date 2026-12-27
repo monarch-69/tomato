@@ -13,7 +13,9 @@ pub struct AppState {
     pub db_conn_pool: PgPool,
     pub redis_conn_man: ConnectionManager,
     pub jwt: JwtKeys,
-    pub webhook_secret: String
+    pub webhook_secret: String,
+    pub llm: Vec<crate::support::LlmProvider>,
+    pub http: reqwest::Client
 }
 
 impl AppState
@@ -32,7 +34,14 @@ impl AppState
         let redis_conn_man: ConnectionManager = ConnectionManager::new(redis_client).await?;
         let jwt : JwtKeys = JwtKeys::new(&config.jwt_secret)?;
 
-        Ok(AppState { db_conn_pool, redis_conn_man, jwt, webhook_secret: config.webhook_secret.clone() })
+        // AI support models: Gemini models in order; no key = rules only
+        let http = crate::support::http_client();
+        let llm = crate::support::only_available(&http, crate::support::providers_from_env()).await;
+        Ok(AppState {
+            db_conn_pool, redis_conn_man, jwt,
+            webhook_secret: config.webhook_secret.clone(),
+            llm, http,
+        })
     }
 }
 

@@ -211,6 +211,23 @@ pub async fn track_order(
         .streaming(ReceiverStream::new(rx)))
 }
 
+// OpenAPI docs: Swagger UI at /docs, the spec itself at /openapi.json
+#[get("/docs")]
+pub async fn api_docs() -> impl Responder
+{
+    HttpResponse::Ok()
+        .content_type("text/html; charset=utf-8")
+        .body(include_str!("../static/docs.html"))
+}
+
+#[get("/openapi.json")]
+pub async fn openapi_spec() -> impl Responder
+{
+    HttpResponse::Ok()
+        .content_type("application/json")
+        .body(include_str!("../static/openapi.json"))
+}
+
 #[routes]
 #[get("/")]
 #[get("/home")]
