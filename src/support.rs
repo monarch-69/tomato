@@ -17,7 +17,7 @@ use crate::{
     auth::{AuthUser, Role},
     config::AppState,
     error::AppError,
-    helpers::{fetch_order, now_secs, tracking_snapshot, Tracking},
+    helpers::{fetch_order, tracking_snapshot, Tracking},
 };
 
 // ---------- providers ----------
@@ -89,8 +89,10 @@ async fn fetch_model_ids(http: &reqwest::Client, url: &str, key: &str) -> Option
     Some(ids)
 }
 
+const LLM_CALL_TIMEOUT_SECS: u64 = 8; // one model call; a slower model is skipped
+
 pub fn http_client() -> reqwest::Client {
-    reqwest::Client::builder().timeout(Duration::from_secs(15)).build().unwrap_or_default()
+    reqwest::Client::builder().timeout(Duration::from_secs(LLM_CALL_TIMEOUT_SECS)).build().unwrap_or_default()
 }
 
 // ---------- order facts and delay rules ----------
@@ -106,17 +108,20 @@ pub struct OrderFacts {
 async fn load_facts(state: &AppState, order_id: Uuid) -> Result<OrderFacts, AppError> {
     let pool = &state.db_conn_pool;
     let tracking = tracking_snapshot(pool, &mut state.redis_conn_man.clone(), order_id).await?;
-    let created_at: f64 = sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM created_at)::float8 FROM orders WHERE id = $1")
-        .bind(order_id)
-        .fetch_one(pool)
-        .await?;
+    // "now" comes from Postgres, the same clock as the event times (the app clock is whole seconds)
+    let (created_at, now): (f64, f64) = sqlx::query_as(
+        "SELECT EXTRACT(EPOCH FROM created_at)::float8, EXTRACT(EPOCH FROM now())::float8 FROM orders WHERE id = $1",
+    )
+    .bind(order_id)
+    .fetch_one(pool)
+    .await?;
     let events: Vec<(String, Option<String>, f64)> = sqlx::query_as(
         "SELECT status, note, EXTRACT(EPOCH FROM created_at)::float8 FROM order_events WHERE order_id = $1 ORDER BY id",
     )
     .bind(order_id)
     .fetch_all(pool)
     .await?;
-    Ok(OrderFacts { tracking, created_at, events, now: now_secs() as f64 })
+    Ok(OrderFacts { tracking, created_at, events, now })
 }
 
 // Minutes allowed in each stage before we call it late
@@ -244,26 +249,23 @@ in simple English, giving times in minutes.";
 // ---------- the agent loop ----------
 
 const MAX_STEPS: usize = 5;
-const MAX_ATTEMPTS: u32 = 3;
 const ASK_BUDGET_SECS: u64 = 25; // whole fallback chain; then the rules answer
 
-/// One chat-completions call, retried with exponential backoff on network errors, 429 and 5xx.
+/// One chat-completions call. No retry on the same model: when it is slow or overloaded,
+/// the caller moves on to the next model, which is the retry.
 async fn chat(http: &reqwest::Client, p: &LlmProvider, messages: &[Value]) -> Result<Value, String> {
+    // Gemini 3 counts its thinking inside max_tokens, so leave room for it and the short answer
     let body = json!({ "model": p.model, "messages": messages, "tools": tool_specs(),
-                       "tool_choice": "auto", "max_tokens": 400, "temperature": 0.2 });
-    let mut last_err = String::new();
-    for attempt in 0..MAX_ATTEMPTS {
-        if attempt > 0 {
-            actix_web::rt::time::sleep(Duration::from_millis(500 * 2u64.pow(attempt - 1))).await; // 0.5 s, 1 s
-        }
-        match http.post(&p.url).bearer_auth(&p.key).json(&body).send().await {
-            Ok(r) if r.status().is_success() => return r.json::<Value>().await.map_err(|e| e.to_string()),
-            Ok(r) if r.status().as_u16() == 429 || r.status().is_server_error() => last_err = format!("HTTP {}", r.status()),
-            Ok(r) => return Err(format!("HTTP {}: {}", r.status(), r.text().await.unwrap_or_default())), // not worth retrying
-            Err(e) => last_err = e.to_string(),
-        }
+                       "tool_choice": "auto", "max_tokens": 2048, "temperature": 0.2 });
+    let r = http.post(&p.url).bearer_auth(&p.key).json(&body).send().await.map_err(|e| {
+        if e.is_timeout() { format!("no reply within {LLM_CALL_TIMEOUT_SECS} s") } else { e.to_string() }
+    })?;
+    if !r.status().is_success() {
+        let status = r.status();
+        let text = r.text().await.unwrap_or_default();
+        return Err(format!("HTTP {status}: {}", text.chars().take(200).collect::<String>()));
     }
-    Err(last_err)
+    r.json::<Value>().await.map_err(|e| e.to_string())
 }
 
 /// The model may call tools up to MAX_STEPS times. Returns (answer, tools used).
@@ -396,11 +398,12 @@ pub async fn ask(auth: AuthUser, body: web::Json<AskReq>, state: web::Data<AppSt
 #[get("/api/support/delays")]
 pub async fn delays(auth: AuthUser, state: web::Data<AppState>) -> Result<HttpResponse, AppError> {
     auth.require(&[Role::Admin])?;
-    let report = delay_report(&state.db_conn_pool, now_secs() as f64).await?;
+    let report = delay_report(&state.db_conn_pool).await?;
     Ok(HttpResponse::Ok().json(report))
 }
 
-pub async fn delay_report(pool: &PgPool, now: f64) -> Result<Value, AppError> {
+pub async fn delay_report(pool: &PgPool) -> Result<Value, AppError> {
+    let now: f64 = sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM now())::float8").fetch_one(pool).await?;
     let orders: Vec<(Uuid, String, String, Option<Uuid>, f64)> = sqlx::query_as(
         "SELECT id, status, payment_status, rider_id, EXTRACT(EPOCH FROM created_at)::float8 FROM orders
          WHERE status NOT IN ('DELIVERED', 'CANCELLED') ORDER BY created_at LIMIT 500",
