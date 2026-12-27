@@ -4,196 +4,704 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Tomato — AccioJobs India AI Open</title>
-<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
+  :root { --tomato: #ff6347; --text: #f4eee7; --soft: #bdb3aa; --line: #4a4440; }
   * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { background: #121212; }
   body {
-    min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1.5rem;
-    background: linear-gradient(160deg, #3b3b3b 0%, #232323 50%, #121212 100%);
-    color: #f2f2f2; font-family: 'Fredoka', sans-serif; text-align: center;
+    min-height: 100vh; padding: 1.25rem 1.25rem 2.5rem;
+    background: linear-gradient(160deg, #3b3b3b 0%, #232323 50%, #121212 100%) fixed;
+    color: var(--text); font-family: 'Fredoka', sans-serif; line-height: 1.4;
   }
-  main { width: min(720px, 100%); }
-  h1 { font-size: clamp(3.5rem, 12vw, 7rem); color: #ff6347; line-height: 1.1; }
-  h1 span { display: inline-block; text-shadow: 0 6px 0 rgba(0,0,0,.35), 0 14px 24px rgba(0,0,0,.55); }
-  p { margin-top: .5rem; font-size: clamp(1.05rem, 3vw, 1.4rem); text-shadow: 0 3px 8px rgba(0,0,0,.7); }
-  #stage { display: block; width: 100%; height: auto; margin-top: 1.5rem; border-radius: 20px; box-shadow: 0 20px 50px rgba(0,0,0,.55); }
-  button { margin-top: 1rem; background: none; border: 1px solid #666; color: #ccc; border-radius: 99px; padding: .35rem 1.1rem; font: inherit; cursor: pointer; }
-  .line :is(circle, ellipse, path) { fill: #171717; stroke: #f2f2f2; stroke-width: 2.5px; }
-  .line .spin, .line path.limb { fill: none; }
-  .line path.core { stroke: #171717; }
-  .dusk :is(circle, ellipse, path) { fill: #141010; stroke: #141010; }
-  .dusk path.limb { fill: none; }
-  .dusk path.spin { stroke: #ff8a5b; }
+  main { width: min(1180px, 100%); margin: 0 auto; }
+  header { text-align: center; }
+  h1 { font-size: clamp(3.2rem, 9vw, 5.2rem); font-weight: 700; color: var(--tomato); line-height: 1.05; }
+  h1 span { display: inline-block; text-shadow: 0 6px 0 rgba(0,0,0,.35), 0 14px 24px rgba(0,0,0,.55); animation: drop .7s cubic-bezier(.3,1.5,.5,1) backwards; }
+  @keyframes drop { from { opacity: 0; transform: translateY(-70px); } }
+  header p { font-size: clamp(1.05rem, 3vw, 1.3rem); text-shadow: 0 3px 8px rgba(0,0,0,.7); }
+
+  .live { display: grid; gap: 1.25rem 1.75rem; margin-top: 1rem; }
+  #stage { position: relative; aspect-ratio: 1; border-radius: 20px; overflow: hidden; background: #2b2523; box-shadow: 0 20px 50px rgba(0,0,0,.55); }
+  #stage canvas { display: block; width: 100%; height: 100%; }
+  #stage p { position: absolute; inset: 0; display: grid; place-items: center; padding: 2rem; text-align: center; color: var(--soft); }
+
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .75rem; margin-top: 1rem; }
+  button { border: 1px solid #77706a; background: none; color: var(--text); border-radius: 99px; padding: .5rem 1.25rem; font: inherit; cursor: pointer; }
+  #start { background: var(--tomato); border-color: var(--tomato); color: #1d110e; font-weight: 600; }
+  #start:disabled { background: none; border-color: var(--line); color: var(--soft); cursor: default; }
+  button:focus-visible, #log:focus-visible { outline: 3px solid #f5bd4f; outline-offset: 3px; }
+  #say { flex: 1 1 16rem; color: var(--soft); }
+
+  dl { display: flex; flex-wrap: wrap; gap: .25rem 1.75rem; margin-top: .9rem; }
+  dl div { display: flex; gap: .45rem; align-items: baseline; }
+  dt { color: var(--soft); }
+  dd { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  h2 { font-size: 1.15rem; font-weight: 600; }
+  ol { list-style: none; }
+  .empty { color: var(--soft); margin-top: .4rem; }
+  #orders { display: flex; flex-direction: column; }
+  #orders li { display: grid; grid-template-columns: 1fr auto; column-gap: 1rem; padding: .7rem 0; border-bottom: 1px solid var(--line); }
+  #orders li.done { order: 1; opacity: .62; }
+  .name { font-weight: 600; }
+  .name::before { content: ''; display: inline-block; width: .7em; height: .7em; margin-right: .5em; border-radius: 3px; background: var(--c); }
+  .eta { font-weight: 600; font-size: 1.25rem; line-height: 1.1; font-variant-numeric: tabular-nums; text-align: right; }
+  .where { color: var(--soft); font-size: .92rem; }
+  .eta + .where + .where { text-align: right; }
+  .steps { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: .5rem; }
+  .steps i { height: 5px; border-radius: 3px; background: #4d4742; }
+  .steps i.on { background: var(--c); }
+  #log { max-height: 11rem; overflow-y: auto; margin-top: .4rem; font-size: .95rem; }
+  #log li { display: flex; gap: .8rem; padding: .15rem 0; }
+  #log time { color: var(--soft); font-variant-numeric: tabular-nums; }
+
+  @media (min-width: 960px) {
+    .live { grid-template-columns: minmax(0, 1fr) 320px; }
+    #stage { aspect-ratio: 8 / 5; }
+    .orders { grid-column: 2; grid-row: 1 / span 2; }
+  }
+  @media (prefers-reduced-motion: reduce) { h1 span { animation: none; } }
 </style>
 </head>
 <body>
 <main>
-  <h1 aria-label="Tomato"></h1>
-  <p>AccioJobs India AI Open</p>
-  <svg id="stage" viewBox="0 0 600 400" role="img" aria-label="Animation of a rider on a motorbike">
-    <defs><clipPath id="wipe"><circle cx="300" cy="260" r="0"/></clipPath></defs>
-    <defs id="source">
-<g id="art" >
-    <!-- wheels -->
-    <g fill="#1b1b1b" stroke="#6e6e6e" stroke-width="4">
-      <circle cx="180" cy="304" r="52"/><circle cx="430" cy="304" r="52"/>
-    </g>
-    <g fill="#cfcfcf"><circle cx="180" cy="304" r="27"/><circle cx="430" cy="304" r="27"/></g>
-    <path class="spin" d="M156 304h48M180 280v48M163 287l34 34M197 287l-34 34" stroke="#555" stroke-width="3" fill="none"/><path class="spin" d="M406 304h48M430 280v48M413 287l34 34M447 287l-34 34" stroke="#555" stroke-width="3" fill="none"/>
-    <g fill="#555"><circle cx="180" cy="304" r="10"/><circle cx="430" cy="304" r="10"/></g>
-
-    <g class="bob">
-    <!-- bike -->
-    <path d="M180 304l80-6" stroke="#777" stroke-width="12" stroke-linecap="round"/>
-    <path d="M150 320h90" stroke="#bdbdbd" stroke-width="14" stroke-linecap="round"/>
-    <path d="M232 262h120l26 24-32 46h-88z" fill="#4a4a4a"/>
-    <circle cx="290" cy="304" r="22" fill="#9a9a9a"/>
-    <path d="M430 304L388 200" stroke="#bdbdbd" stroke-width="12" stroke-linecap="round"/>
-    <path d="M122 270q22-42 84-34l64 8q28-22 74-10l40 20-30 38q-50 14-100-12l-52-4q-40-14-80-6z" fill="#e5533d"/>
-    <path d="M186 232q34-10 90 8l-8 14q-44 2-82-10z" fill="#262626"/>
-    <path d="M374 244q50-18 96 30l-14 6q-36-28-74-14z" fill="#e5533d"/>
-    <path d="M378 196l34 6-8 30-26-8z" fill="#e5533d"/>
-    <ellipse cx="408" cy="214" rx="7" ry="11" fill="#fff2b3"/>
-
-    <!-- rider -->
-    <path d="M236 228L322 240L318 318" fill="none" stroke="#5b5b60" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M304 316h28q18 2 22 18h-50z" fill="#232452"/>
-    <path d="M218 232q4-62 52-106q24-14 44 6q4 26-18 46l-28 62q-28 8-50-8z" fill="#f7f7f7"/>
-    <path d="M293 143L322 196L378 196" fill="none" stroke="#e4e4e4" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="383" cy="196" r="10" fill="#f6b8a6"/>
-    <path d="M374 192l22-12" stroke="#222" stroke-width="7" stroke-linecap="round"/>
-    <path d="M296 128l8-18 18 10-8 16z" fill="#f6b8a6"/>
-    <circle cx="321" cy="101" r="23" fill="#f6b8a6"/>
-    <path d="M292 104q-22 8-48 0q22 26 54 18z" fill="#141414"/>
-    <path d="M292 108q-6-46 33-47q33 2 33 34h-34l-8 24q-18 2-24-11z" fill="#ff6347"/>
-    <path d="M326 87h30v12h-30z" fill="#2b2b2b"/>
-    </g>
-    </g>
-    </defs>
-  </svg>
-  <button type="button">Pause</button>
+  <header>
+    <h1 aria-label="Tomato"></h1>
+    <p>AccioJobs India AI Open</p>
+  </header>
+  <div class="live">
+    <section aria-label="Live city">
+      <div id="stage"><canvas role="img" aria-label="Low-poly city where riders on scooters carry orders from restaurants to houses"></canvas></div>
+      <div class="bar">
+        <button id="start" type="button">Start live demo</button>
+        <button id="pause" type="button">Pause</button>
+        <p id="say" role="status">Places 8 real orders through the API and follows each one live.</p>
+      </div>
+      <dl>
+        <div><dt>Delivered</dt><dd id="s-done">0 of 8</dd></div>
+        <div><dt>Ready to assigned, median</dt><dd id="s-assign">–</dd></div>
+        <div><dt>Riders online</dt><dd id="s-riders">0</dd></div>
+      </dl>
+    </section>
+    <section class="orders" aria-labelledby="h-orders">
+      <h2 id="h-orders">Orders</h2>
+      <p class="empty">Start the demo to see orders here.</p>
+      <ol id="orders"></ol>
+    </section>
+    <section aria-labelledby="h-log">
+      <h2 id="h-log">Order events from the server</h2>
+      <p class="empty">Each status change shows up here as it happens.</p>
+      <ol id="log" tabindex="0" aria-labelledby="h-log"></ol>
+    </section>
+  </div>
 </main>
-<script>
-const NS = 'http://www.w3.org/2000/svg';
-const stage = document.getElementById('stage');
-const wipe = document.querySelector('#wipe circle');
-const art = document.getElementById('art');
-art.removeAttribute('id');
-art.querySelectorAll('path').forEach(p => { if (+p.getAttribute('stroke-width') >= 7) p.classList.add('limb'); });
 
-const make = (tag, attrs, parent) => {
-  const el = document.createElementNS(NS, tag);
-  for (const k in attrs) el.setAttribute(k, attrs[k]);
-  parent.appendChild(el);
-  return el;
-};
-const clamp = v => Math.min(Math.max(v, 0), 1);
-const easeInOut = t => t < .5 ? 4*t*t*t : 1 - (-2*t + 2) ** 3 / 2;
-const easeBack = t => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;   // slight overshoot, then settle
-
-// title letters drop in one by one
-const letters = [...'Tomato'].map(c => {
-  const span = document.querySelector('h1').appendChild(document.createElement('span'));
-  span.textContent = c;
-  span.setAttribute('aria-hidden', 'true');
-  return span;
+<script type="module">
+const $ = s => document.querySelector(s);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+[...'Tomato'].forEach((c, i) => {
+  const el = document.createElement('span');
+  el.textContent = c; el.ariaHidden = 'true'; el.style.animationDelay = i * .09 + 's';
+  $('h1').append(el);
 });
 
-const THEMES = [
-  { kind: 'flat', sky: '#2b2b2b', sun: '#f2f2f2', far: '#383838', near: '#454545', ground: '#1c1c1c' },
-  { kind: 'line', sky: '#171717', sun: 'none',    far: 'none',    near: 'none',    ground: '#171717' },
-  { kind: 'dusk', sky: '#c4483a', sun: '#ffc38a', far: '#8e3530', near: '#5a2427', ground: '#1d1213' },
-];
+/* ---------- 1. The town: roads, addresses and routes (scene units, no 3D here) ---------- */
+const KM = 4.4;                                   // scene units per km
+const LINES = [-2, -1, 0, 1, 2].map(k => k * KM); // a road every km, both ways
+const END = 2 * KM;
+const NODES = LINES.flatMap(x => LINES.map(z => ({ x, z })));
+// The four building plots of every block, 1.45 units away from the middle of the road
+const PLOTS = LINES.slice(0, 4).flatMap(x => LINES.slice(0, 4).flatMap(z =>
+  [[1.45, 1.45], [1.45, 2.95], [2.95, 1.45], [2.95, 2.95]].map(([a, b]) => ({ x: x + a, z: z + b }))));
 
-// a row of buildings, drawn twice side by side so it can scroll forever
-function city(parent, heights, width, fill, stroke) {
-  const g = make('g', { fill, stroke, 'stroke-width': 1.5 }, parent);
-  for (let i = 0; i < heights.length * 2; i++)
-    make('rect', { x: i * width, y: 350 - heights[i % heights.length], width: width - 8, height: heights[i % heights.length], rx: 4 }, g);
-  return { g, span: heights.length * width };
+const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const pick = list => list[Math.floor(Math.random() * list.length)];
+const nearestLine = v => LINES.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a);
+const onRoad = (a, b) => (Math.abs(a.x - b.x) < 1e-6 && Math.abs(nearestLine(a.x) - a.x) < 1e-6)
+                      || (Math.abs(a.z - b.z) < 1e-6 && Math.abs(nearestLine(a.z) - a.z) < 1e-6);
+
+function curb(p) {                                // nearest point on a road
+  const x = clamp(p.x, -END, END), z = clamp(p.z, -END, END), lx = nearestLine(x), lz = nearestLine(z);
+  return Math.abs(lx - x) <= Math.abs(lz - z) ? { x: lx, z } : { x, z: lz };
 }
-
-const scenes = THEMES.map(th => {
-  const root = make('g', {}, stage);
-  make('rect', { width: 600, height: 400, fill: th.sky }, root);
-  const edge = th.kind === 'line' ? '#555' : 'none';
-  make('circle', { cx: 460, cy: 110, r: 46, fill: th.sun, stroke: edge }, root);
-  const far  = city(root, [120, 170, 95, 150, 110, 190, 130], 90, th.far, edge);
-  const near = city(root, [70, 100, 55, 85, 120, 65], 110, th.near, edge);
-  make('rect', { y: 350, width: 600, height: 50, fill: th.ground }, root);
-  const road = make('path', { d: 'M0 376H600', stroke: '#cfcfcf', 'stroke-width': 4, 'stroke-dasharray': '34 26', 'stroke-linecap': 'round' }, root);
-  const rider = art.cloneNode(true);
-  rider.classList.add(th.kind);
-  root.appendChild(rider);
-
-  if (th.kind === 'line') rider.querySelectorAll('path.limb').forEach(p => {
-    const w = +p.getAttribute('stroke-width');
-    const core = p.cloneNode();
-    core.classList.add('core');
-    p.style.strokeWidth = w + 'px';
-    core.style.strokeWidth = Math.max(w - 5, 2) + 'px';
-    p.after(core);
-  });
-  // the line scene draws itself, so every outline gets the same nominal length
-  const strokes = th.kind === 'line' ? [...rider.querySelectorAll('circle, ellipse, path')] : [];
-  strokes.forEach(el => { el.setAttribute('pathLength', 1); el.style.strokeDasharray = 1; });
-
-  return { root, far, near, road, rider, strokes,
-           bob: rider.querySelector('.bob'), spokes: rider.querySelectorAll('.spin') };
-});
-
-const SCENE = 5;   // seconds each style stays on screen
-let current = -1;
-
-function render(t) {
-  letters.forEach((el, i) => {
-    const k = clamp((t - i * .09) / .7);
-    el.style.opacity = clamp(k * 3);
-    el.style.transform = `translateY(${(1 - easeBack(k)) * -70 + Math.sin(t * 2 + i * .6) * 2.5}px)`;
-  });
-
-  const n = Math.floor(t / SCENE), local = t - n * SCENE, index = n % scenes.length;
-  if (index !== current) {                    // bring the next scene to the front
-    current = index;
-    const previous = (index + scenes.length - 1) % scenes.length;
-    scenes.forEach((s, i) => {
-      s.root.style.display = i === index || i === previous ? '' : 'none';
-      s.root.removeAttribute('clip-path');
-    });
-    stage.appendChild(scenes[index].root);
+function route(from, door) {                      // shortest way along the roads, with at most two corners
+  const a = curb(from), b = curb(door);
+  let best = onRoad(a, b) ? [] : null, length = best ? dist(a, b) : Infinity;
+  for (const n of NODES) if (onRoad(a, n)) for (const m of NODES) if (onRoad(n, m) && onRoad(m, b)) {
+    const l = dist(a, n) + dist(n, m) + dist(m, b);
+    if (l < length - 1e-6) { best = [n, m]; length = l; }
   }
-  const open = n === 0 ? 1 : easeInOut(clamp(local / .9));   // circle wipe
-  if (open < 1) scenes[index].root.setAttribute('clip-path', 'url(#wipe)');
-  else scenes[index].root.removeAttribute('clip-path');
-  wipe.setAttribute('r', open * 480);
+  return [a, ...best, b, door];
+}
+// Moves a building off the road and away from the others
+function settle(p, taken, gap) {
+  const fit = v => { const l = clamp(Math.floor(v / KM), -2, 1) * KM; return clamp(v, l + 1.45, l + 2.95); };
+  const own = { x: fit(p.x), z: fit(p.z) };
+  return [own, ...[...PLOTS].sort((a, b) => dist(a, own) - dist(b, own))].find(q => taken.every(t => dist(t, q) > gap));
+}
 
-  scenes.forEach((s, i) => {
-    if (s.root.style.display === 'none') return;
-    const age = i === index ? local : local + SCENE;
-    s.far.g.setAttribute('transform', `translate(${-(t * 25 % s.far.span)} 0)`);
-    s.near.g.setAttribute('transform', `translate(${-(t * 70 % s.near.span)} 0)`);
-    s.road.setAttribute('stroke-dashoffset', t * 220 % 60);
-    const drawing = s.strokes.length > 0;
-    // drives in from the left, except in the drawing scene where it is sketched in place
-    const x = drawing ? 0 : (easeBack(clamp(age / 1.6)) - 1) * 520;
-    s.rider.setAttribute('transform', `translate(${x + Math.sin(t * 1.3) * 8} 0)`);
-    s.bob.setAttribute('transform', `translate(0 ${Math.sin(t * 9) * 1.8})`);
-    s.spokes.forEach((p, w) => p.setAttribute('transform', `rotate(${t * 420 % 360} ${w ? 430 : 180} 304)`));
-    s.strokes.forEach(el => el.style.strokeDashoffset = 1 - easeInOut(clamp((age - .3) / 2.2)));
+const COLORS = ['#ff6347', '#46b39a', '#a586c4', '#f5bd4f', '#f3e3c3', '#f29c86'];
+const restaurants = [
+  { name: 'Curry Leaf', item: 'Paneer curry', price: 220 },
+  { name: 'Roll Stop', item: 'Kathi rolls', price: 140 },
+  { name: 'Dosa Dock', item: 'Masala dosa', price: 110 },
+];
+const houses = COLORS.map(color => ({ color }));
+
+function build(place, p, kind) {
+  place.pos = p; place.hop = 0;
+  const c = curb(p), d = dist(p, c);
+  place.angle = Math.atan2(c.x - p.x, c.z - p.z);
+  place.lane = d;
+  // Riders go up to a restaurant's door, and stop on the road in front of a house
+  place.door = kind === 'house' ? c : { x: p.x + (c.x - p.x) / d * .95, z: p.z + (c.z - p.z) / d * .95 };
+}
+function buildTown(spots) {
+  const taken = [];
+  restaurants.forEach((r, i) => { const p = settle(spots[i], taken, 2.05); taken.push(p); build(r, p, 'restaurant'); });
+  houses.forEach(h => { const p = settle(h.pos ?? pick(PLOTS), taken, 1.45); taken.push(p); build(h, p, 'house'); });
+}
+buildTown([{ x: -5, z: -2 }, { x: 2, z: 2.2 }, { x: 6, z: -6 }]);
+
+/* ---------- 2. Riders: each one follows a path, measured in distance along it ---------- */
+const SPEED = .2 * KM;                            // 0.2 km per second, 36 times the 20 km/h the ETA assumes
+const newRider = (n, p) => ({ n, path: [{ ...p, s: 0 }], sent: 0, seen: 0, shown: 0, jobs: [], offers: 0, pings: [], pingAt: 0 });
+const riders = [6, 2, 16, 13, 23, 8].map((k, i) => newRider(i + 1, NODES[k]));
+
+function at(r, s) {                               // position and direction at distance s
+  let i = r.path.findIndex(p => p.s > s);
+  if (i < 0) i = r.path.length - 1;
+  const b = r.path[i], a = r.path[Math.max(i - 1, 0)], l = b.s - a.s || 1, k = clamp((s - a.s) / l, 0, 1);
+  return { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k, dx: (b.x - a.x) / l, dz: (b.z - a.z) / l };
+}
+function go(r, door) {                            // drop the rest of the old path and take a new one from here
+  const here = at(r, r.sent), way = route(here, door);
+  r.path = r.path.filter(p => p.s < r.sent);
+  let last = { x: here.x, z: here.z, s: r.sent };
+  r.path.push(last);
+  for (const p of way) if (dist(p, last) > 1e-6) r.path.push(last = { x: p.x, z: p.z, s: last.s + dist(p, last) });
+}
+const drive = (r, place) => new Promise(done => { go(r, place.door); r.arrived = done; });
+
+let paused = false, clock = 0, phase = 'idle';    // idle, finding or live
+let lastTick = performance.now();
+setInterval(() => {                               // a timer, not animation frames, so a hidden tab keeps working
+  const now = performance.now(), dt = Math.min((now - lastTick) / 1000, 2);
+  lastTick = now;
+  showEtas();
+  if (paused) return;
+  clock += dt;
+  for (const r of riders) {
+    const end = r.path.at(-1).s;
+    if (r.sent < end) r.sent = Math.min(end, r.sent + SPEED * dt * (r.arrived ? 1 : .55));
+    else if (r.arrived) { const done = r.arrived; r.arrived = null; done(); }
+    else if (!r.jobs.length && !calm) go(r, pick(NODES.filter(n => onRoad(n, curb(at(r, r.sent))))));
+    if (phase !== 'live') r.seen = r.sent;
+  }
+}, 100);
+const wait = async s => { const until = clock + s; while (clock < until) await new Promise(r => setTimeout(r, 100)); };
+
+/* ---------- 3. The API ---------- */
+let centre = { lat: 19.07, lng: 72.87 };
+const DEG = 111.195;                              // km per degree on the 6371 km sphere the backend's haversine uses
+const toGeo = p => ({ lat: centre.lat - p.z / KM / DEG, lng: centre.lng + p.x / KM / DEG / Math.cos(centre.lat * Math.PI / 180) });
+const samePlace = (a, b) => a && Math.abs(a.lat - b.lat) < 2e-5 && Math.abs(a.lng - b.lng) < 2e-5; // Redis GEO rounds a little
+
+async function api(method, path, token, body, headers) {
+  const res = await fetch(path, { method, body, headers: {
+    ...(body && { 'Content-Type': 'application/json' }), ...(token && { Authorization: `Bearer ${token}` }), ...headers } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error?.code ?? `HTTP ${res.status}`), { status: res.status });
+  return data;
+}
+const post = (path, token, body, headers) => api('POST', path, token, body && JSON.stringify(body), headers);
+const setStatus = (o, status, token) => post(`/api/orders/${o.id}/status`, token, { status });
+
+async function placeOrder(o, dropoff) {
+  const made = await post('/api/orders', o.customer.token,
+    { restaurant_id: o.restaurant.id, items: [{ name: o.restaurant.item, qty: o.qty, price: o.restaurant.price }], dropoff },
+    { 'Idempotency-Key': crypto.randomUUID() });
+  Object.assign(o, { id: made.id, total: made.total });
+}
+// This page plays the payment provider. The secret is the public test secret from the brief, not a real one.
+async function pay(o) {
+  const body = JSON.stringify({ id: 'evt_' + crypto.randomUUID(), type: 'payment.succeeded', data: { order_id: o.id, amount: o.total } });
+  const t = Math.floor(Date.now() / 1000), utf8 = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', utf8.encode('whsec_aiopen_r2_test'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, utf8.encode(`${t}.${body}`)));
+  const hex = [...mac].map(b => b.toString(16).padStart(2, '0')).join('');
+  await api('POST', '/api/payments/webhook', null, body, { 'X-Signature': `t=${t},v1=${hex}` });
+}
+
+async function ping(r, p) {
+  const s = r.sent, geo = toGeo(p ?? at(r, s));
+  r.pings = [...r.pings.slice(-9), { ...geo, s }];
+  await post(`/api/riders/${r.id}/location`, r.token, geo);
+  r.pingAt = Date.now();
+  if (!r.jobs.length) r.seen = Math.max(r.seen, s); // no order, so there is no stream to follow
+}
+setInterval(() => {
+  // A lost ping is fine, because the next one replaces it. Pings go on during Pause so riders stay online.
+  if (phase === 'live') for (const r of riders) ping(r).catch(() => {});
+  $('#s-riders').textContent = riders.filter(r => Date.now() - r.pingAt < 60000).length;
+}, 2000);
+
+/* ---------- 4. Live tracking: everything on screen follows these streams ---------- */
+function track(o) {
+  const es = o.es = new EventSource(`/api/orders/${o.id}/track?token=${encodeURIComponent(o.customer.token)}`);
+  const seen = new Set();
+  es.addEventListener('status', e => {
+    const d = JSON.parse(e.data), key = d.event + d.at;
+    if (seen.has(key)) return;                    // a reconnect replays the history
+    seen.add(key);
+    onStatus(o, d);
+  });
+  es.addEventListener('update', e => onUpdate(o, JSON.parse(e.data)));
+  es.onerror = () => { if (es.readyState === EventSource.CLOSED) o.fail(new Error('tracking stream closed')); };
+}
+function onStatus(o, { event, note, at: time }) {
+  const rider = riders.find(r => r.id === note);
+  if (o.offered) { o.offered.offers--; o.offered = null; }
+  if (event === 'OFFERED' && rider) {
+    o.offered = rider; rider.offers++;
+    o.ignoring = o.ignoreFirst;
+    if (o.ignoreFirst) o.ignoreFirst = false;
+    else accept(rider, o).catch(e => { if (e.status !== 409) o.fail(e); }); // 409: too late, so the server moves the offer on
+  } else if (event !== 'NO_RIDER') o.status = event;
+  if (event === 'ASSIGNED' && rider) {
+    o.rider = rider; o.riders++; o.ignoring = false;
+    if (!o.finding) { rider.jobs.push(o); if (rider.jobs.length === 1) work(rider); }
+  }
+  o.times[event] = Date.parse(time);
+  o.lastEvent = event;
+  if (event === 'DELIVERED' || event === 'CANCELLED') { o.es.close(); o.eta = 0; o.finish(); }
+  if (!o.finding) { logEvent(o, time); showOrder(o); showStats(); }
+}
+function onUpdate(o, d) {
+  o.last = d; o.eta = d.eta_seconds;
+  o.waiting = o.waiting.filter(w => !(w.test(d) && (w.done(d), true)));
+  if (o.finding || !o.rider) return;
+  // Find which of the rider's pings this is, and let the scooter drive up to that point
+  const hit = o.rider.pings.findLast(p => samePlace(d.rider_location, p));
+  if (hit) o.rider.seen = Math.max(o.rider.seen, hit.s);
+}
+const until = (o, test) => new Promise((done, fail) => {
+  if (o.last && test(o.last)) return done(o.last);
+  o.waiting.push({ test, done });
+  setTimeout(() => fail(new Error('the tracking stream went quiet')), 30000);
+});
+
+async function accept(r, o) {
+  const { offers } = await api('GET', `/api/riders/${r.id}/offers`, r.token);
+  const offer = offers.find(f => f.order_id === o.id);
+  if (offer) await post(`/api/riders/${r.id}/offers/${offer.offer_id}/accept`, r.token);
+}
+async function work(r) {                          // a rider does their orders one after the other
+  while (r.jobs.length) {
+    const o = r.jobs[0];
+    showOrder(o);
+    try {
+      await drive(r, o.restaurant); await ping(r); await wait(1.2);
+      await setStatus(o, 'PICKED_UP', r.token); await wait(1.2);
+      await drive(r, o.house); await ping(r); await wait(1.2);
+      await setStatus(o, 'DELIVERED', r.token);
+    } catch (e) { o.fail(e); }
+    r.jobs.shift();
+  }
+}
+
+/* ---------- 5. The demo ---------- */
+const COUNT = 8, AT_ONCE = 4;                     // 4 streams at most: over HTTP/1.1 a browser allows 6 connections per site
+let orders = [];
+function newOrder(n, extra) {
+  const o = { n, qty: 1 + n % 2, status: 'NEW', times: {}, waiting: [], riders: 0, eta: null, ...extra };
+  o.done = new Promise((ok, no) => { o.finish = ok; o.fail = no; });
+  o.done.catch(() => {});                         // handled where it is awaited
+  return o;
+}
+
+// The eval hook puts each restaurant at a random spot and does not say where. The dispatcher picks riders
+// by that spot, so the page works it out: one test order per restaurant, and distance_km from three known points.
+async function findRestaurants(customers) {
+  const L = 3, C = { x: 0, z: 0 }, E = { x: L * KM, z: 0 }, N = { x: 0, z: -L * KM };
+  const pingAll = p => Promise.all(riders.map(r => ping(r, p)));
+  await pingAll(C);
+  const tests = await Promise.all(restaurants.map(async (restaurant, i) => {
+    const o = newOrder(0, { finding: true, restaurant, customer: customers[i] });
+    await placeOrder(o, toGeo(C)); track(o); await pay(o);
+    await setStatus(o, 'ACCEPTED', restaurant.token); await setStatus(o, 'READY', restaurant.token);
+    return o;
+  }));
+  const read = async p => {
+    await pingAll(p);
+    return (await Promise.all(tests.map(o => until(o, u => u.rider_id && samePlace(u.rider_location, toGeo(p)))))).map(u => u.distance_km);
+  };
+  // Before pickup: distance = (rider to restaurant + restaurant to customer) x road factor. The customer is at C.
+  const atC = await read(C), atE = await read(E), atN = await read(N);
+  await Promise.all(tests.map(o => setStatus(o, 'PICKED_UP', o.rider.token)));
+  // After pickup only rider to customer is left. That is L km, so this reading gives the road factor.
+  const last = await Promise.all(tests.map(o => until(o, u => u.status === 'PICKED_UP')));
+  await Promise.all(tests.map(o => setStatus(o, 'DELIVERED', o.rider.token)));
+  return tests.map((o, i) => {
+    const f = last[i].distance_km / L, c = atC[i] / f / 2, e = atE[i] / f - c, n = atN[i] / f - c;
+    return { x: (c * c - e * e + L * L) / (2 * L) * KM, z: -(c * c - n * n + L * L) / (2 * L) * KM };
   });
 }
 
-let time = 0, last = null, playing = true;
-function frame(now) {
-  if (last !== null && playing) time += Math.min((now - last) / 1000, .05);
-  last = now;
-  render(time);
-  requestAnimationFrame(frame);
+async function runOrder(o) {
+  orders.push(o);
+  showOrder(o);
+  try {
+    await placeOrder(o, toGeo(o.house.door)); track(o); await wait(1);
+    await pay(o); await wait(1);
+    await setStatus(o, 'ACCEPTED', o.restaurant.token); await wait(3);
+    await setStatus(o, 'READY', o.restaurant.token);
+    await Promise.race([o.done, wait(180).then(() => { throw new Error('no delivery after 3 minutes'); })]);
+  } catch (e) {
+    o.es?.close();
+    o.error = e.message;
+    showOrder(o);
+  }
 }
-requestAnimationFrame(frame);
 
-const button = document.querySelector('button');
-button.onclick = () => { playing = !playing; button.textContent = playing ? 'Pause' : 'Play'; };
+async function runDemo() {
+  orders = [];
+  $('#orders').replaceChildren(); $('#log').replaceChildren(); showStats();
+  // A new spot in India for every run, so riders from another run are never close enough to get these offers
+  centre = { lat: 12 + Math.random() * 14, lng: 75 + Math.random() * 9 };
+  const actors = await post('/api/eval/actors', null,
+    { riders: riders.length, restaurants: restaurants.length, customers: houses.length, near: centre, rider_capacity: 2 });
+  riders.forEach((r, i) => Object.assign(r, { jobs: [], offers: 0, pings: [], arrived: null, id: actors.riders[i].id, token: actors.riders[i].token }));
+  restaurants.forEach((r, i) => Object.assign(r, actors.restaurants[i]));
+
+  phase = 'finding';
+  say('Setting up: the page is working out where the server put the restaurants.');
+  buildTown(await findRestaurants(actors.customers));
+  document.querySelectorAll('.empty').forEach(p => p.hidden = true);
+  await Promise.all(riders.map(r => ping(r)));
+  phase = 'live';
+  say('Live. Riders drive 36 times faster than real life, so the ETA drops fast.');
+
+  let next = 0;
+  await Promise.all(Array.from({ length: AT_ONCE }, async (_, k) => {
+    await wait(k * 2.5);
+    while (next < COUNT) {
+      const n = ++next, i = (n - 1) % houses.length;
+      await runOrder(newOrder(n, { restaurant: restaurants[(n - 1) % 3], house: houses[i], customer: actors.customers[i], ignoreFirst: n === 3 }));
+    }
+  }));
+  const delivered = orders.filter(o => o.status === 'DELIVERED');
+  say(delivered.length === COUNT && orders.every(o => o.riders === 1)
+    ? `All ${COUNT} orders delivered, each by exactly one rider.` : `${delivered.length} of ${COUNT} orders delivered.`);
+}
+
+$('#start').onclick = async () => {
+  $('#start').disabled = true; $('#start').textContent = 'Demo running';
+  if (paused) $('#pause').click();
+  try { await runDemo(); }
+  catch (e) {
+    say(e.status === 404 && phase === 'idle'
+      ? 'This server has its test API switched off, so the demo cannot start. Set EVAL_ENABLED=true and restart it.'
+      : `The demo stopped: ${e.message}. Press the button to try again.`);
+  }
+  phase = 'idle';
+  $('#start').disabled = false; $('#start').textContent = 'Run it again';
+};
+$('#pause').onclick = () => { paused = !paused; $('#pause').textContent = paused ? 'Play' : 'Pause'; };
+
+/* ---------- 6. Text on the page ---------- */
+const say = text => { $('#say').textContent = text; };
+const STEPS = ['PLACED', 'PAID', 'ACCEPTED', 'READY', 'ASSIGNED', 'PICKED_UP', 'DELIVERED'];
+function words(o) {
+  if (o.error) return `Stopped: ${o.error}`;
+  if (o.ignoring) return `Rider ${o.offered?.n} ignores this offer on purpose. After 30 seconds the next rider gets it.`;
+  return {
+    PLACED: 'Placed, waiting for payment', PAID: 'Paid', ACCEPTED: 'Cooking', READY: 'Ready, finding a rider',
+    OFFERED: `Offered to rider ${o.offered?.n}`, NO_RIDER: 'No free rider nearby yet', ASSIGNED: o.rider?.jobs[0] === o ? `Rider ${o.rider.n} is going to the restaurant` : `Rider ${o.rider?.n} comes here after their first order`,
+    PICKED_UP: `Rider ${o.rider?.n} has the food`, DELIVERED: `Delivered by rider ${o.rider?.n}`, CANCELLED: 'Cancelled',
+  }[o.lastEvent] ?? 'Placing the order';
+}
+const add = (parent, tag, cls) => { const el = document.createElement(tag); if (cls) el.className = cls; parent.append(el); return el; };
+function showOrder(o) {
+  if (!o.li) {
+    o.li = add($('#orders'), 'li');
+    o.li.style.setProperty('--c', o.house.color);
+    add(o.li, 'span', 'name').textContent = `${o.n}. ${o.restaurant.item}`;
+    o.etaEl = add(o.li, 'span', 'eta');
+    o.textEl = add(o.li, 'span', 'where');
+    o.etaLabel = add(o.li, 'span', 'where');
+    o.etaLabel.textContent = 'ETA';
+    const bar = add(o.li, 'div', 'steps');
+    bar.ariaHidden = 'true';
+    o.bars = STEPS.map(() => add(bar, 'i'));
+  }
+  o.textEl.textContent = words(o);
+  o.li.classList.toggle('done', o.status === 'DELIVERED' || !!o.error);
+  o.bars.forEach((b, i) => b.classList.toggle('on', i <= STEPS.indexOf(o.status)));
+}
+function showEtas() {                             // the number glides to the latest ETA the server sent
+  for (const o of orders) {
+    if (!o.etaEl) continue;
+    if (o.status === 'DELIVERED') { o.etaEl.textContent = 'Done'; o.etaLabel.textContent = ''; continue; }
+    if (o.eta == null) { o.etaEl.textContent = '–'; continue; }
+    o.etaNow = o.etaNow == null || calm ? o.eta : o.etaNow + (o.eta - o.etaNow) * .12;
+    const s = Math.round(o.etaNow);
+    o.etaEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+}
+function logEvent(o, time) {
+  const li = document.createElement('li');
+  add(li, 'time').textContent = new Date(time).toLocaleTimeString('en-GB');
+  add(li, 'span').textContent = `Order ${o.n}: ${words(o)}`;
+  $('#log').prepend(li);
+}
+function showStats() {
+  $('#s-done').textContent = `${orders.filter(o => o.status === 'DELIVERED').length} of ${COUNT}`;
+  const took = orders.filter(o => o.times.ASSIGNED).map(o => (o.times.ASSIGNED - o.times.READY) / 1000).sort((a, b) => a - b);
+  $('#s-assign').textContent = took.length ? `${took[took.length >> 1].toFixed(1)} s` : '–';
+}
+
+/* ---------- 7. The 3D scene: only draws the state above, never changes it ---------- */
+async function startScene() {
+  const THREE = await import('https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js');
+  await Promise.race([document.fonts.load('600 40px Fredoka'), new Promise(r => setTimeout(r, 1500))]); // for the signs
+  const stage = $('#stage'), canvas = $('canvas');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.15;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#2b2523');
+  const camera = new THREE.PerspectiveCamera(24, 1, 1, 200);
+
+  const key = new THREE.DirectionalLight('#ffcf9a', 3.4);     // warm low sun with soft shadows
+  key.position.set(-12, 17, 9);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.radius = 5; key.shadow.normalBias = .04;
+  Object.assign(key.shadow.camera, { left: -17, right: 17, top: 17, bottom: -17, near: 1, far: 50 });
+  const rim = new THREE.DirectionalLight('#c79ad8', 1.1);     // soft purple edge from behind
+  rim.position.set(10, 7, -16);
+  scene.add(key, rim, new THREE.HemisphereLight('#ffe9cf', '#54404a', 1.1));
+
+  const mats = {};
+  const mat = (color, glow = 0) => mats[color + glow] ??= new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: .9, emissive: glow ? color : '#000', emissiveIntensity: glow });
+  const mesh = (parent, geo, color, x, y, z, glow) => {
+    const m = new THREE.Mesh(geo, mat(color, glow));
+    m.position.set(x, y, z); m.castShadow = m.receiveShadow = true;
+    parent.add(m);
+    return m;
+  };
+  const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+  const roof = new THREE.ConeGeometry(.72, .55, 4).rotateY(Math.PI / 4), ball = new THREE.IcosahedronGeometry(1, 1);
+
+  // --- city blocks and roads
+  let seed = 11;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;    // same town on every visit
+  const edges = [-END - 2.6, ...LINES, END + 2.6];
+  mesh(scene, box(2 * END + 5.4, .5, 2 * END + 5.4), '#4a4543', 0, -.27, 0);
+  const pieces = { body: [], top: [], glass: [], trunk: [], leaf: [] }, WALLS = ['#d9c3a0', '#b8907a', '#8b7a86', '#a89a88', '#77706f', '#c9ad8c'];
+  const tree = (x, z) => {
+    const s = .7 + rnd() * .5;
+    pieces.trunk.push({ x, z, y: .25, s: [.1, .4, .1], c: '#7a5642' });
+    pieces.leaf.push({ x, z, y: .3 + s * .5, s: [s * .42, s * .6, s * .42], c: pick(['#4fa487', '#3f8d77', '#7db57c']) });
+  };
+  const tower = (x, z) => {
+    const w = .85 + rnd() * .3, h = .55 + rnd() * .8 + clamp(-(x + z) / 14, 0, 1) * 1.1;   // taller at the back, so roads stay visible
+    const c = WALLS[Math.floor(rnd() * WALLS.length)];
+    pieces.body.push({ x, z, y: h / 2 + .06, s: [w, h, w], c });
+    if (rnd() < .55) pieces.top.push({ x, z, y: h + .3, s: [w, .85, w], c: WALLS[Math.floor(rnd() * WALLS.length)] });
+    for (let y = .45; y < h - .1; y += .45) for (const k of [-.22, .22]) if (rnd() < .7) {
+      pieces.glass.push({ x: x + k, z: z + w / 2, y, s: [.17, .2, .03], c: '#ffd27a', at: { x, z } });
+      pieces.glass.push({ x: x + w / 2, z: z + k, y, s: [.03, .2, .17], c: '#ffd27a', at: { x, z } });
+    }
+  };
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) {
+    const x0 = edges[i] + (i ? .7 : 0), x1 = edges[i + 1] - (i < 5 ? .7 : 0), z0 = edges[j] + (j ? .7 : 0), z1 = edges[j + 1] - (j < 5 ? .7 : 0);
+    mesh(scene, box(x1 - x0, .14, z1 - z0), ['#6fa287', '#5f967f', '#cdb58c', '#87739a'][Math.floor(rnd() * 3.5)], (x0 + x1) / 2, 0, (z0 + z1) / 2);
+    if (i % 5 === 0 || j % 5 === 0) for (let k = 0; k < 3; k++) tree(x0 + .3 + rnd() * (x1 - x0 - .6), z0 + .3 + rnd() * (z1 - z0 - .6));
+    else tree((x0 + x1) / 2 + rnd() * .3, (z0 + z1) / 2 - rnd() * .3);
+  }
+  for (const p of PLOTS) rnd() < .8 ? tower(p.x, p.z) : (tree(p.x - .3, p.z), tree(p.x + .35, p.z + .3));
+  const dashes = [];
+  for (const l of LINES) for (let v = -END + .9; v < END; v += .88) if (Math.abs(nearestLine(v) - v) > .75)
+    dashes.push({ x: l, z: v, y: 0, s: [.06, .02, .34], c: '#e9d9b8' }, { x: v, z: l, y: 0, s: [.34, .02, .06], c: '#e9d9b8' });
+
+  const unit = box(1, 1, 1), groups = [];
+  const many = (geo, list, glow) => {               // one draw call per kind of piece
+    const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ flatShading: true, roughness: .9, ...(glow && { emissive: '#ffb347', emissiveIntensity: .8 }) }), list.length);
+    m.castShadow = m.receiveShadow = !glow;
+    m.frustumCulled = false;
+    list.forEach((p, i) => m.setColorAt(i, new THREE.Color(p.c)));
+    scene.add(m); groups.push({ m, list });
+  };
+  many(unit, pieces.body); many(roof, pieces.top); many(unit, pieces.glass, true);
+  many(unit, pieces.trunk); many(ball, pieces.leaf); many(unit, dashes);
+  function clearPlots() {                           // hide town buildings that stand where a restaurant or house now is
+    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3();
+    const places = [...restaurants, ...houses];
+    for (const { m, list } of groups) {
+      if (list === dashes && m.userData.set) continue;
+      list.forEach((p, i) => {
+        const o = p.at ?? p, hide = list !== dashes && places.some(q => dist(q.pos, o) < 1.3
+          || (q.lane && [.3, .6, .9].some(k => dist(o, { x: q.pos.x + (curb(q.pos).x - q.pos.x) * k, z: q.pos.z + (curb(q.pos).z - q.pos.z) * k }) < .75)));
+        m.setMatrixAt(i, M.compose(P.set(p.x, p.y, p.z), Q, hide ? S.set(0, 0, 0) : S.set(...p.s)));
+      });
+      m.userData.set = true;
+      m.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  // --- signs above restaurants and riders
+  const signs = [];
+  function sign(text, y, h, back, ink) {
+    const c = document.createElement('canvas'), g = c.getContext('2d'), font = '600 44px Fredoka, sans-serif';
+    g.font = font;
+    c.width = Math.max(64, g.measureText(text).width + 40); c.height = 64;
+    g.font = font; g.fillStyle = back;
+    g.beginPath(); g.roundRect(0, 0, c.width, 64, 32); g.fill();
+    g.fillStyle = ink; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, c.width / 2, 35);
+    const map = new THREE.CanvasTexture(c);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, toneMapped: false }));
+    signs.push({ s, w: h * c.width / 64, h }); s.position.y = y; s.renderOrder = 5;
+    return s;
+  }
+
+  // --- restaurants, houses, scooters, order boxes
+  for (const r of restaurants) {
+    const g = r.group = new THREE.Group();
+    mesh(g, box(1.5, .95, 1.2), '#f3e3c3', 0, .54, 0);
+    mesh(g, box(1.62, .12, 1.32), '#a2473a', 0, 1.07, 0);
+    for (let i = 0; i < 6; i++) mesh(g, box(.25, .05, .55), i % 2 ? '#fff3dc' : '#ff6347', -.625 + i * .25, .84, .8).rotation.x = .45;
+    mesh(g, box(.34, .55, .04), '#7a4636', -.38, .34, .61);
+    mesh(g, box(.62, .32, .04), '#ffd27a', .3, .46, .61, .8);
+    mesh(g, ball, '#ff6347', 0, 1.4, 0).scale.set(.38, .32, .38);               // the rooftop tomato
+    mesh(g, new THREE.ConeGeometry(.2, .16, 5), '#4fa487', 0, 1.76, 0);
+    r.laneMesh = mesh(g, unit, '#5a504b', 0, .075, 0);
+    g.add(sign(r.name, 2.35, .62, '#fff3dc', '#8d2f20'));
+    scene.add(g);
+  }
+  for (const h of houses) {
+    const g = h.group = new THREE.Group();
+    mesh(g, box(.85, .62, .85), '#f5e6cb', 0, .38, 0);
+    mesh(g, roof, h.color, 0, .96, 0).scale.set(1.05, 1, 1.05);
+    mesh(g, box(.13, .35, .13), '#a2473a', .24, 1.02, -.15);
+    mesh(g, box(.22, .36, .04), '#7a4636', -.15, .25, .43);
+    mesh(g, box(.2, .18, .04), '#ffd27a', .2, .42, .43, .8);
+    h.pin = new THREE.Group();                    // marks a house that is waiting for an order
+    mesh(h.pin, ball, h.color, 0, .42, 0, .5).scale.setScalar(.27);
+    mesh(h.pin, new THREE.ConeGeometry(.2, .42, 6).rotateX(Math.PI), h.color, 0, .1, 0, .5);
+    g.add(h.pin);
+    scene.add(g);
+  }
+  const wheel = new THREE.CylinderGeometry(.15, .15, .09, 9).rotateZ(Math.PI / 2);
+  const ring = new THREE.RingGeometry(.62, .78, 24).rotateX(-Math.PI / 2);
+  for (const r of riders) {
+    const g = r.group = new THREE.Group(), b = new THREE.Group();
+    g.add(b);
+    b.scale.setScalar(1.25);
+    mesh(b, wheel, '#2a2422', 0, .15, .36); mesh(b, wheel, '#2a2422', 0, .15, -.34);
+    mesh(b, box(.2, .08, .6), '#d94e35', 0, .2, .05);
+    mesh(b, box(.24, .24, .38), '#ff6347', 0, .32, -.26);
+    mesh(b, box(.26, .42, .07), '#ff6347', 0, .4, .32).rotation.x = -.3;
+    mesh(b, box(.42, .05, .05), '#2a2422', 0, .62, .25);
+    mesh(b, box(.24, .34, .2), '#46b39a', 0, .62, -.12).rotation.x = .15;        // rider
+    mesh(b, box(.07, .07, .32), '#46b39a', .14, .66, .06); mesh(b, box(.07, .07, .32), '#46b39a', -.14, .66, .06);
+    mesh(b, ball, '#fff3dc', 0, .94, -.06).scale.setScalar(.17);                 // helmet
+    mesh(b, box(.2, .07, .06), '#2a2422', 0, .93, .1);
+    r.ring = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: '#f5bd4f', transparent: true, depthWrite: false }));
+    r.ring.position.y = .1;
+    g.add(r.ring, sign(r.n, 2, .5, '#2b2523', '#fff3dc'));
+    scene.add(g);
+    r.turn = 0;
+  }
+  const crate = box(.5, .42, .5), tape = box(.52, .08, .52), home = new THREE.Vector3();
+  function moveBox(o, dt, t) {
+    if (!['ACCEPTED', 'READY', 'ASSIGNED', 'PICKED_UP', 'DELIVERED'].includes(o.status) || o.error || o.gone > 2) {
+      if (o.box) { scene.remove(o.box); o.box = null; }
+      return;
+    }
+    const waiting = orders.filter(p => p.box && p.restaurant === o.restaurant && !['PICKED_UP', 'DELIVERED'].includes(p.status));
+    if (o.status === 'PICKED_UP') {
+      const d = o.rider.group, k = o.rider.jobs.filter(p => p.status === 'PICKED_UP').indexOf(o);
+      home.set(d.position.x - Math.sin(o.rider.turn) * .52, .85 + Math.max(k, 0) * .36, d.position.z - Math.cos(o.rider.turn) * .52);
+    } else if (o.status === 'DELIVERED') { home.set(o.house.pos.x, 1.8, o.house.pos.z); o.gone = (o.gone ?? 0) + dt; }
+    else home.set(o.restaurant.pos.x + (waiting.indexOf(o) - (waiting.length - 1) / 2) * .6, 3.15 + (calm ? 0 : Math.sin(t * 2.4 + o.n) * .08), o.restaurant.pos.z);
+    if (!o.box) {
+      o.box = new THREE.Group();
+      mesh(o.box, crate, o.house.color, 0, 0, 0, .25); mesh(o.box, tape, '#fff3dc', 0, 0, 0);
+      o.box.position.copy(home).y -= 1.6; o.box.scale.setScalar(.01);
+      scene.add(o.box);
+    }
+    const size = o.status === 'ACCEPTED' ? .65 : o.gone > 1.3 ? .01 : 1;         // small while the food is cooking
+    o.box.position.lerp(home, 1 - Math.exp(-(o.status === 'PICKED_UP' ? 12 : 5) * dt));
+    o.box.scale.setScalar(o.box.scale.x + (size - o.box.scale.x) * (1 - Math.exp(-6 * dt)));
+    o.box.rotation.y = o.status === 'PICKED_UP' ? o.rider.turn : t * .8;
+  }
+  // --- camera: always fits the whole town, on wide and tall screens
+  let fit = 1;
+  new ResizeObserver(() => {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+    fit = Math.max(1, 1.36 / camera.aspect);
+    signs.forEach(({ s, w, h }) => s.scale.set(w * fit ** 1.6, h * fit ** 1.6, 1));   // readable on phones
+  }).observe(stage);
+
+  let t = 0, last = performance.now(), town;
+  const v = new THREE.Vector3();
+  renderer.setAnimationLoop(now => {
+    const dt = Math.min((now - last) / 1000, .1);
+    last = now;
+    if (!paused) t += dt;
+    const swing = calm ? 0 : Math.sin(t * .09) * .22;
+    v.set(Math.sin(Math.PI / 4 + swing), 1.02, Math.cos(Math.PI / 4 + swing)).normalize().multiplyScalar(48 * fit);
+    camera.position.copy(v); camera.lookAt(0, -1.1, 0);
+
+    if (town !== restaurants[0].pos) { town = restaurants[0].pos; clearPlots(); }
+    for (const p of [...restaurants, ...houses]) {
+      p.from ??= p.pos;
+      if (p.hop < 1) {                              // hop over to the new spot
+        p.hop = calm ? 1 : Math.min(1, p.hop + dt / .9);
+        const k = p.hop * p.hop * (3 - 2 * p.hop);
+        p.group.position.set(p.from.x + (p.pos.x - p.from.x) * k, p.from === p.pos ? 0 : Math.sin(Math.PI * k) * 2.6, p.from.z + (p.pos.z - p.from.z) * k);
+        p.group.rotation.y = p.angle;
+        if (p.laneMesh) { p.laneMesh.scale.set(.62, .02, p.lane - 1.2); p.laneMesh.position.z = p.lane / 2 - .02; }
+        if (p.hop === 1) p.from = p.pos;
+      }
+    }
+    for (const r of riders) {
+      if (!paused) r.shown = calm ? r.seen : r.shown + clamp((r.seen - r.shown) * 1.1, 0, SPEED * 1.8) * dt;
+      const p = at(r, r.shown);
+      if (p.dx || p.dz) {
+        const a = Math.atan2(p.dx, p.dz) - r.turn;
+        r.turn += Math.atan2(Math.sin(a), Math.cos(a)) * (1 - Math.exp(-9 * dt));
+      }
+      r.group.position.set(p.x + Math.cos(r.turn) * .28, .03, p.z - Math.sin(r.turn) * .28);   // keep left, this is India
+      r.group.children[0].rotation.y = r.turn;
+      const job = r.jobs[0];
+      r.ring.visible = r.offers > 0 || !!job;
+      r.ring.material.color.set(r.offers > 0 ? '#f5bd4f' : job?.house.color ?? '#fff');
+      r.ring.scale.setScalar(r.offers > 0 && !calm ? 1.15 + Math.sin(t * 6) * .2 : 1);
+    }
+    houses.forEach((h, i) => {
+      h.pin.visible = orders.some(o => o.house === h && !o.error && o.status !== 'DELIVERED');
+      h.pin.position.y = 1.6 + (calm ? 0 : Math.sin(t * 3 + i) * .1);
+    });
+    for (const o of orders) moveBox(o, dt, t);
+    renderer.render(scene, camera);
+  });
+}
+startScene().catch(e => {
+  console.warn('3D scene is off:', e);
+  $('canvas').hidden = true;
+  add($('#stage'), 'p').textContent = 'The 3D city could not load in this browser. The demo still works, and the lists show every update.';
+});
 </script>
 </body>
 </html>
