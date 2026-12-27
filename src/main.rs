@@ -12,7 +12,7 @@ use actix_web::{App, HttpServer, web};
 use dotenvy::dotenv;
 use actix_web::web::Data;
 use crate::config::{Config as MyAppConfig, json_config, path_config, query_config};
-use crate::handler::{create_order, health_check, index, payment_webhook, rider_location, riders_nearby, show_order, update_order_status};
+use crate::handler::{accept_rider_offer, create_order, health_check, index, list_rider_offers, payment_webhook, rider_location, riders_nearby, show_order, update_order_status};
 use crate::config::AppState;
 
 // Util functions for main
@@ -54,6 +54,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
     let state = Data::new(app_state_init);
     // One background sweeper per process marks silent riders offline
     actix_web::rt::spawn(helpers::run_offline_sweeper(state.redis_conn_man.clone()));
+    // Dispatch workers share one job queue; SKIP LOCKED keeps them off each other's jobs
+    for _ in 0..helpers::DISPATCH_WORKERS {
+        actix_web::rt::spawn(helpers::run_dispatcher(state.db_conn_pool.clone(), state.redis_conn_man.clone()));
+    }
     
     HttpServer::new(move || 
         App::new()
@@ -69,6 +73,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
         .service(payment_webhook)
         .service(rider_location)
         .service(riders_nearby)
+        .service(list_rider_offers)
+        .service(accept_rider_offer)
         .configure(|c| if config.eval_enabled { evals::routes(c); })
         .default_service(web::to(crate::error::url_not_found))
     )

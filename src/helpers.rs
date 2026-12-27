@@ -89,10 +89,12 @@ fn owns(auth: &AuthUser, row: &OrderRow) -> bool {
     }
 }
 
-async fn add_event(conn: &mut PgConnection, order_id: Uuid, status: OrderStatus) -> Result<(), AppError> {
-    sqlx::query("INSERT INTO order_events (order_id, status) VALUES ($1, $2)")
+// One line of an order's timeline: a status (PLACED, ...) or a dispatch/payment step (OFFERED, ASSIGNED, PAID, NO_RIDER)
+async fn add_event(conn: &mut PgConnection, order_id: Uuid, kind: &str, note: Option<String>) -> Result<(), AppError> {
+    sqlx::query("INSERT INTO order_events (order_id, status, note) VALUES ($1, $2, $3)")
         .bind(order_id)
-        .bind(status.as_str())
+        .bind(kind)
+        .bind(note)
         .execute(conn)
         .await?;
     Ok(())
@@ -146,7 +148,7 @@ pub async fn insert_order(
         return Ok((old, false));
     };
 
-    add_event(&mut tx, row.id, OrderStatus::Placed).await?;
+    add_event(&mut tx, row.id, OrderStatus::Placed.as_str(), None).await?;
     tx.commit().await?;
     Ok((row, true))
 }
@@ -230,7 +232,7 @@ pub async fn change_status(pool: &PgPool, auth: &AuthUser, id: Uuid, to: OrderSt
         _ => {}
     }
 
-    add_event(&mut tx, id, to).await?;
+    add_event(&mut tx, id, to.as_str(), None).await?;
     tx.commit().await?;
     Ok(updated)
 }
@@ -307,11 +309,7 @@ pub async fn process_payment(pool: &PgPool, ev: &PaymentEvent) -> Result<(), App
         .await?
         .rows_affected();
         if paid == 1 {
-            sqlx::query("INSERT INTO order_events (order_id, status, note) VALUES ($1, 'PAID', $2)")
-                .bind(ev.data.order_id)
-                .bind(&ev.id)
-                .execute(&mut *tx)
-                .await?;
+            add_event(&mut tx, ev.data.order_id, "PAID", Some(ev.id.clone())).await?;
         }
     }
 
@@ -403,6 +401,257 @@ pub async fn run_offline_sweeper(mut redis: ConnectionManager)
     }
 }
 
+// ---------- M4 dispatch ----------
+//
+// Deadlock rule: every transaction that changes an order's dispatch state locks the ORDER row
+// first (accept, status changes). The worker never waits for a lock: it SKIP LOCKs both the job
+// and the order, so it can never be part of a deadlock cycle.
+
+const DISPATCH_RADIUS_KM: f64 = 5.0;
+const OFFER_TTL_SECS: f64 = 30.0;
+pub const DISPATCH_WORKERS: usize = 4;
+
+/// Handles at most one due dispatch job. Returns false when no job is due.
+pub async fn dispatch_one(pool: &PgPool, redis: &mut ConnectionManager, now: i64) -> Result<bool, AppError>
+{
+    let mut tx = pool.begin().await?;
+
+    // Claim one due job and lock its order. Other workers skip it and take the next job;
+    // a job whose order is being accepted or cancelled right now is skipped until the next round.
+    let job: Option<(Uuid, i32, String, Option<Uuid>, Option<f64>, Option<f64>)> = sqlx::query_as(
+        "SELECT j.order_id, j.attempts, o.status, o.rider_id, u.lat, u.lng
+         FROM dispatch_jobs j
+         JOIN orders o ON o.id = j.order_id
+         JOIN users u ON u.id = o.restaurant_id
+         WHERE j.run_at <= now()
+         ORDER BY j.run_at
+         LIMIT 1
+         FOR UPDATE OF j, o SKIP LOCKED",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((order_id, attempts, status, assigned, lat, lng)) = job else {
+        return Ok(false);
+    };
+
+    // Order no longer needs a rider (assigned, cancelled, ...): the job is done
+    if status != "READY" || assigned.is_some() {
+        sqlx::query("DELETE FROM dispatch_jobs WHERE order_id = $1").bind(order_id).execute(&mut *tx).await?;
+        tx.commit().await?;
+        return Ok(true);
+    }
+
+    // The 30 s are up for the previous offer: it expires, so a late accept will fail
+    sqlx::query("UPDATE offers SET status = 'EXPIRED' WHERE order_id = $1 AND status = 'PENDING' AND expires_at <= now()")
+        .bind(order_id)
+        .execute(&mut *tx)
+        .await?;
+
+    // An offer is still running (job woke early): come back exactly when it expires
+    let waiting = sqlx::query(
+        "UPDATE dispatch_jobs j SET run_at = f.expires_at
+         FROM offers f
+         WHERE j.order_id = $1 AND f.order_id = $1 AND f.status = 'PENDING'",
+    )
+    .bind(order_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if waiting == 1 {
+        tx.commit().await?;
+        return Ok(true);
+    }
+
+    // Online riders near the restaurant, nearest first (Redis)
+    let candidates = match (lat, lng) {
+        (Some(lat), Some(lng)) => nearby_riders(redis, LatLng { lat, lng }, DISPATCH_RADIUS_KM, 20, now).await?,
+        _ => Vec::new(),
+    };
+    let ids: Vec<Uuid> = candidates.iter().map(|(id, _)| *id).collect();
+
+    // Nearest one with a free slot (active orders + live offers < capacity) who was never offered this order
+    let rider: Option<Uuid> = sqlx::query_scalar(
+        "SELECT r.id
+         FROM UNNEST($1::uuid[]) WITH ORDINALITY AS c(id, pos)
+         JOIN riders r ON r.id = c.id
+         WHERE r.active_orders + (SELECT count(*) FROM offers f
+                                  WHERE f.rider_id = r.id AND f.status = 'PENDING' AND f.expires_at > now()) < r.capacity
+           AND NOT EXISTS (SELECT 1 FROM offers f WHERE f.order_id = $2 AND f.rider_id = r.id)
+         ORDER BY c.pos
+         LIMIT 1",
+    )
+    .bind(&ids)
+    .bind(order_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    match rider {
+        Some(rider) => {
+            sqlx::query(
+                "INSERT INTO offers (id, order_id, rider_id, expires_at)
+                 VALUES ($1, $2, $3, now() + $4 * interval '1 second')",
+            )
+            .bind(Uuid::now_v7())
+            .bind(order_id)
+            .bind(rider)
+            .bind(OFFER_TTL_SECS)
+            .execute(&mut *tx)
+            .await?;
+            // The timeout IS the job's next run: when the offer expires the job is due again
+            sqlx::query(
+                "UPDATE dispatch_jobs SET run_at = now() + $2 * interval '1 second', attempts = attempts + 1
+                 WHERE order_id = $1",
+            )
+            .bind(order_id)
+            .bind(OFFER_TTL_SECS)
+            .execute(&mut *tx)
+            .await?;
+            add_event(&mut tx, order_id, "OFFERED", Some(rider.to_string())).await?;
+        }
+        None => {
+            // Nobody free: retry with exponential backoff, 1 s, 2 s, 4 s ... capped at 30 s
+            // shortcut: retries forever at the cap; add an ops alert after N attempts if needed
+            let backoff = 2f64.powi(attempts.min(5)).min(30.0);
+            sqlx::query(
+                "UPDATE dispatch_jobs SET run_at = now() + $2 * interval '1 second', attempts = attempts + 1
+                 WHERE order_id = $1",
+            )
+            .bind(order_id)
+            .bind(backoff)
+            .execute(&mut *tx)
+            .await?;
+            // One NO_RIDER line per order, for the AI "why is it late?" answer
+            sqlx::query(
+                "INSERT INTO order_events (order_id, status, note)
+                 SELECT $1, 'NO_RIDER', 'no free rider nearby'
+                 WHERE NOT EXISTS (SELECT 1 FROM order_events WHERE order_id = $1 AND status = 'NO_RIDER')",
+            )
+            .bind(order_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Background task: drain every due job, then wait 250 ms. Several of these run in parallel.
+pub async fn run_dispatcher(pool: PgPool, mut redis: ConnectionManager)
+{
+    let mut tick = actix_web::rt::time::interval(Duration::from_millis(250));
+    loop {
+        tick.tick().await;
+        loop {
+            match dispatch_one(&pool, &mut redis, now_secs()).await {
+                Ok(true) => continue,
+                Ok(false) => break,
+                Err(e) => {
+                    tracing::warn!(error = %e, "dispatch step failed");
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Live offers for one rider (GET /api/riders/:id/offers).
+pub async fn rider_offers(pool: &PgPool, auth: &AuthUser, rider: Uuid) -> Result<Vec<(Uuid, Uuid)>, AppError>
+{
+    auth.require(&[Role::Rider, Role::Admin])?;
+    if auth.role == Role::Rider && auth.id != rider {
+        return Err(AppError::Forbidden);
+    }
+    let offers: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT id, order_id FROM offers
+         WHERE rider_id = $1 AND status = 'PENDING' AND expires_at > now()
+         ORDER BY created_at",
+    )
+    .bind(rider)
+    .fetch_all(pool)
+    .await?;
+    Ok(offers)
+}
+
+/// The one place an order gets a rider. Every step is a conditional write in one transaction.
+pub async fn accept_offer(pool: &PgPool, auth: &AuthUser, rider: Uuid, offer: Uuid) -> Result<OrderRow, AppError>
+{
+    auth.require(&[Role::Rider])?;
+    if auth.id != rider {
+        return Err(AppError::Forbidden);
+    }
+    let mut tx = pool.begin().await?;
+
+    // 1. Lock the order first (the deadlock rule); this also checks the offer is this rider's
+    let order_id: Uuid = sqlx::query_scalar(
+        "SELECT f.order_id FROM offers f JOIN orders o ON o.id = f.order_id
+         WHERE f.id = $1 AND f.rider_id = $2
+         FOR UPDATE OF o",
+    )
+    .bind(offer)
+    .bind(rider)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("offer not found".into()))?;
+
+    // 2. Claim the offer: only if still PENDING and inside its 30 s
+    let claimed = sqlx::query(
+        "UPDATE offers SET status = 'ACCEPTED'
+         WHERE id = $1 AND status = 'PENDING' AND expires_at > now()",
+    )
+    .bind(offer)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected() == 1;
+    if !claimed {
+        let status: String = sqlx::query_scalar("SELECT status FROM offers WHERE id = $1")
+            .bind(offer)
+            .fetch_one(&mut *tx)
+            .await?;
+        if status == "ACCEPTED" {
+            // A retry of an accept that already worked: answer the same way
+            return sqlx::query_as(concat!("SELECT ", cols!(), " FROM orders WHERE id = $1"))
+                .bind(order_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(AppError::from);
+        }
+        return Err(conflict("OFFER_EXPIRED", "this offer expired or was withdrawn"));
+    }
+
+    // 3. Give the order a rider: only if it still has none and is still READY
+    let order: OrderRow = sqlx::query_as(concat!(
+        "UPDATE orders SET rider_id = $2, updated_at = now()
+         WHERE id = $1 AND rider_id IS NULL AND status = 'READY'
+         RETURNING ", cols!()
+    ))
+    .bind(order_id)
+    .bind(rider)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| conflict("ORDER_UNAVAILABLE", "this order no longer needs a rider"))?;
+
+    // 4. Take one of the rider's slots: only if under capacity
+    let has_slot = sqlx::query(
+        "UPDATE riders SET active_orders = active_orders + 1
+         WHERE id = $1 AND active_orders < capacity",
+    )
+    .bind(rider)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected() == 1;
+    if !has_slot {
+        return Err(conflict("RIDER_AT_CAPACITY", "you already carry as many orders as you can"));
+    }
+
+    // 5. Dispatch for this order is finished
+    sqlx::query("DELETE FROM dispatch_jobs WHERE order_id = $1").bind(order_id).execute(&mut *tx).await?;
+    add_event(&mut tx, order_id, "ASSIGNED", Some(rider.to_string())).await?;
+
+    tx.commit().await?;
+    Ok(order)
+}
+
 // Each test gets a fresh database with the migrations applied
 #[cfg(test)]
 mod tests {
@@ -468,12 +717,10 @@ mod tests {
         assert_eq!(accepted.status, "ACCEPTED");
     }
 
-    // Uses Redis database 15 (REDIS_TEST_URL), which it wipes first. Needs a running Redis.
+    // Needs a running Redis (see test_redis)
     #[tokio::test]
     async fn locations_nearby_and_offline() {
-        let url = std::env::var("REDIS_TEST_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
-        let mut redis = ConnectionManager::new(redis::Client::open(url).unwrap()).await.unwrap();
-        redis::cmd("FLUSHDB").query_async::<()>(&mut redis).await.unwrap();
+        let mut redis = test_redis(15).await;
 
         let (near, far, stale) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
         let now = 1_000_000;
@@ -496,6 +743,145 @@ mod tests {
         assert!(nearby_riders(&mut redis, HOME, 10.0, 10, now + 61).await.unwrap().is_empty());
         assert_eq!(sweep_offline(&mut redis, now + 61).await.unwrap(), 3);
         assert_eq!(redis::cmd("ZCARD").arg(GEO_KEY).query_async::<i64>(&mut redis).await.unwrap(), 0);
+    }
+
+    // ---------- M4 dispatch ----------
+
+    // Each Redis test uses its own database number on REDIS_TEST_URL (default local 6379), wiped first
+    async fn test_redis(db: u8) -> ConnectionManager {
+        let base = std::env::var("REDIS_TEST_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".into());
+        let mut redis = ConnectionManager::new(redis::Client::open(format!("{base}/{db}")).unwrap()).await.unwrap();
+        redis::cmd("FLUSHDB").query_async::<()>(&mut redis).await.unwrap();
+        redis
+    }
+
+    async fn rider_at(pool: &PgPool, redis: &mut ConnectionManager, capacity: i32, at: LatLng) -> Uuid {
+        let id = user(pool, "rider").await;
+        sqlx::query("INSERT INTO riders (id, capacity) VALUES ($1, $2)").bind(id).bind(capacity).execute(pool).await.unwrap();
+        record_location(redis, id, at, now_secs()).await.unwrap();
+        id
+    }
+
+    // A paid order taken to READY, so it has a dispatch job; its restaurant is at HOME
+    async fn ready_order(pool: &PgPool) -> Uuid {
+        let (row, _, r) = paid_order(pool).await;
+        let rest = as_user(r, Role::Restaurant);
+        change_status(pool, &rest, row.id, OrderStatus::Accepted).await.unwrap();
+        change_status(pool, &rest, row.id, OrderStatus::Ready).await.unwrap();
+        row.id
+    }
+
+    #[sqlx::test]
+    async fn dispatch_offers_nearest_rider_and_accept_assigns_once(pool: PgPool) {
+        let mut redis = test_redis(14).await;
+        let near = rider_at(&pool, &mut redis, 2, LatLng { lat: 19.0705, lng: 72.87 }).await;
+        let far = rider_at(&pool, &mut redis, 2, LatLng { lat: 19.0900, lng: 72.87 }).await;
+        let order = ready_order(&pool).await;
+
+        assert!(dispatch_one(&pool, &mut redis, now_secs()).await.unwrap());
+        let offers = rider_offers(&pool, &as_user(near, Role::Rider), near).await.unwrap();
+        assert_eq!(offers.len(), 1, "nearest rider gets the offer");
+        assert_eq!(offers[0].1, order);
+        assert!(rider_offers(&pool, &as_user(far, Role::Rider), far).await.unwrap().is_empty());
+        assert!(!dispatch_one(&pool, &mut redis, now_secs()).await.unwrap(), "job sleeps until the offer expires");
+
+        let (offer, me) = (offers[0].0, as_user(near, Role::Rider));
+        assert_eq!(accept_offer(&pool, &me, near, offer).await.unwrap().rider_id, Some(near));
+        assert_eq!(accept_offer(&pool, &me, near, offer).await.unwrap().id, order, "a retried accept answers the same");
+        let stranger = accept_offer(&pool, &as_user(far, Role::Rider), far, offer).await;
+        assert!(matches!(stranger, Err(AppError::NotFound(_))), "another rider cannot take this offer");
+
+        assert_eq!(count(&pool, "SELECT sum(active_orders)::bigint FROM riders").await, 1);
+        assert_eq!(count(&pool, "SELECT count(*) FROM dispatch_jobs").await, 0);
+    }
+
+    #[sqlx::test]
+    async fn late_accept_fails_and_order_moves_to_next_rider(pool: PgPool) {
+        let mut redis = test_redis(13).await;
+        let first = rider_at(&pool, &mut redis, 2, LatLng { lat: 19.0705, lng: 72.87 }).await;
+        let second = rider_at(&pool, &mut redis, 2, LatLng { lat: 19.0750, lng: 72.87 }).await;
+        let order = ready_order(&pool).await;
+        dispatch_one(&pool, &mut redis, now_secs()).await.unwrap();
+        let offer = rider_offers(&pool, &as_user(first, Role::Rider), first).await.unwrap()[0].0;
+
+        // Pretend the 30 s passed
+        sqlx::query("UPDATE offers SET expires_at = now() - interval '1 second'").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE dispatch_jobs SET run_at = now() - interval '1 second'").execute(&pool).await.unwrap();
+
+        let late = accept_offer(&pool, &as_user(first, Role::Rider), first, offer).await;
+        assert!(matches!(late, Err(AppError::Conflict { code: "OFFER_EXPIRED", .. })));
+        assert!(dispatch_one(&pool, &mut redis, now_secs()).await.unwrap());
+        let next = rider_offers(&pool, &as_user(second, Role::Rider), second).await.unwrap();
+        assert_eq!(next.len(), 1, "the next nearest rider gets it");
+        assert_eq!(next[0].1, order);
+        assert_eq!(count(&pool, "SELECT count(*) FROM offers WHERE status = 'EXPIRED'").await, 1);
+        let won = accept_offer(&pool, &as_user(second, Role::Rider), second, next[0].0).await.unwrap();
+        assert_eq!(won.rider_id, Some(second));
+    }
+
+    #[sqlx::test]
+    async fn no_free_rider_backs_off_and_records_why(pool: PgPool) {
+        let mut redis = test_redis(11).await;
+        ready_order(&pool).await;
+        assert!(dispatch_one(&pool, &mut redis, now_secs()).await.unwrap());
+        assert!(!dispatch_one(&pool, &mut redis, now_secs()).await.unwrap(), "retry waits for its backoff");
+        assert_eq!(count(&pool, "SELECT attempts::bigint FROM dispatch_jobs").await, 1);
+        assert_eq!(count(&pool, "SELECT count(*) FROM order_events WHERE status = 'NO_RIDER'").await, 1);
+    }
+
+    // G1: 4 workers dispatch 20 orders to 5 riders (capacity 2 = 10 slots) while every rider
+    // accepts every offer twice, all at once. Nothing may be assigned twice or overfilled.
+    #[sqlx::test]
+    async fn parallel_dispatch_never_double_assigns_or_overfills(pool: PgPool) {
+        let mut redis = test_redis(12).await;
+        let mut riders = Vec::new();
+        for i in 0..5 {
+            riders.push(rider_at(&pool, &mut redis, 2, LatLng { lat: 19.07 + i as f64 * 0.001, lng: 72.87 }).await);
+        }
+        for _ in 0..20 {
+            ready_order(&pool).await;
+        }
+
+        for _round in 0..15 {
+            let mut workers = tokio::task::JoinSet::new();
+            for _ in 0..4 {
+                let (pool, mut redis) = (pool.clone(), redis.clone());
+                workers.spawn(async move { while dispatch_one(&pool, &mut redis, now_secs()).await.unwrap() {} });
+            }
+            while let Some(done) = workers.join_next().await {
+                done.unwrap();
+            }
+
+            let mut accepts = tokio::task::JoinSet::new();
+            for &rider in &riders {
+                for (offer, _) in rider_offers(&pool, &as_user(rider, Role::Rider), rider).await.unwrap() {
+                    for _ in 0..2 {
+                        let pool = pool.clone();
+                        accepts.spawn(async move { accept_offer(&pool, &as_user(rider, Role::Rider), rider, offer).await.is_ok() });
+                    }
+                }
+            }
+            while let Some(done) = accepts.join_next().await {
+                done.unwrap();
+            }
+
+            // Skip the waiting: expire leftover offers and make every job due now
+            sqlx::query("UPDATE offers SET expires_at = now() WHERE status = 'PENDING'").execute(&pool).await.unwrap();
+            sqlx::query("UPDATE dispatch_jobs SET run_at = now()").execute(&pool).await.unwrap();
+        }
+
+        let double_accepted = "SELECT count(*) FROM (SELECT order_id FROM offers WHERE status = 'ACCEPTED'
+                               GROUP BY order_id HAVING count(*) > 1) x";
+        assert_eq!(count(&pool, double_accepted).await, 0, "no order accepted twice");
+        assert_eq!(count(&pool, "SELECT count(*) FROM riders WHERE active_orders > capacity").await, 0);
+        let slots_mismatch = "SELECT count(*) FROM riders r
+                              WHERE active_orders <> (SELECT count(*) FROM orders o WHERE o.rider_id = r.id)";
+        assert_eq!(count(&pool, slots_mismatch).await, 0, "every rider's slot count matches their orders");
+        assert_eq!(
+            count(&pool, "SELECT count(*) FROM offers WHERE status = 'ACCEPTED'").await,
+            count(&pool, "SELECT count(*) FROM orders WHERE rider_id IS NOT NULL").await,
+        );
+        assert_eq!(count(&pool, "SELECT count(*) FROM orders WHERE rider_id IS NOT NULL").await, 10, "all 10 slots filled");
     }
 
     #[sqlx::test]

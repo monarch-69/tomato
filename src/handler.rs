@@ -9,8 +9,8 @@ use crate::{
     error::AppError,
     geo::LatLng,
     helpers::{
-        change_status, check_restaurant_exists, fetch_order, get_total, handle_dropoff, insert_order, nearby_riders,
-        now_secs, process_payment, record_location, request_hash, verify_signature, MAX_GEO_LAT,
+        accept_offer, change_status, check_restaurant_exists, fetch_order, get_total, handle_dropoff, insert_order,
+        nearby_riders, now_secs, process_payment, record_location, request_hash, rider_offers, verify_signature, MAX_GEO_LAT,
     },
     schemas::{NearbyQuery, Order, PaymentEvent, StatusReq},
 };
@@ -152,6 +152,30 @@ pub async fn riders_nearby(
     let found = nearby_riders(&mut state.redis_conn_man.clone(), at, query.radius_km.unwrap_or(3.0), 50, now_secs()).await?;
     let riders: Vec<_> = found.iter().map(|(id, km)| json!({ "rider_id": id, "distance_km": km })).collect();
     Ok(HttpResponse::Ok().json(json!({ "riders": riders })))
+}
+
+#[get("/api/riders/{id}/offers")]
+pub async fn list_rider_offers(
+    auth: AuthUser,
+    id: Path<Uuid>,
+    state: Data<AppState>
+) -> Result<HttpResponse, AppError>
+{
+    let offers = rider_offers(&state.db_conn_pool, &auth, id.into_inner()).await?;
+    let offers: Vec<_> = offers.iter().map(|(offer, order)| json!({ "offer_id": offer, "order_id": order })).collect();
+    Ok(HttpResponse::Ok().json(json!({ "offers": offers })))
+}
+
+#[post("/api/riders/{id}/offers/{offer_id}/accept")]
+pub async fn accept_rider_offer(
+    auth: AuthUser,
+    path: Path<(Uuid, Uuid)>,
+    state: Data<AppState>
+) -> Result<HttpResponse, AppError>
+{
+    let (rider, offer) = path.into_inner();
+    let order = accept_offer(&state.db_conn_pool, &auth, rider, offer).await?;
+    Ok(HttpResponse::Ok().json(order))
 }
 
 #[routes]
