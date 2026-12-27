@@ -54,6 +54,13 @@ impl JwtKeys {
         let claims = Claims { sub: user_id, role, exp: get_current_timestamp() + 7 * 24 * 3600 };
         encode(&Header::default(), &claims, &self.enc).map_err(|e| AppError::Internal(e.to_string()))
     }
+
+    // Signature and expiry are both checked; any failure is the same 401
+    pub fn verify(&self, token: &str) -> Result<AuthUser, AppError> {
+        let data = decode::<Claims>(token, &self.dec, &Validation::new(Algorithm::HS256))
+            .map_err(|_| AppError::Unauthorized)?;
+        Ok(AuthUser { id: data.claims.sub, role: data.claims.role })
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -87,7 +94,5 @@ fn authenticate(req: &HttpRequest) -> Result<AuthUser, AppError> {
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .ok_or(AppError::Unauthorized)?;
-    let data = decode::<Claims>(token, &state.jwt.dec, &Validation::new(Algorithm::HS256))
-        .map_err(|_| AppError::Unauthorized)?;
-    Ok(AuthUser { id: data.claims.sub, role: data.claims.role })
+    state.jwt.verify(token)
 }

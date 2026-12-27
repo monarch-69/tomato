@@ -652,6 +652,151 @@ pub async fn accept_offer(pool: &PgPool, auth: &AuthUser, rider: Uuid, offer: Uu
     Ok(order)
 }
 
+// ---------- M5 live tracking ----------
+
+const RIDER_SPEED_KMH: f64 = 20.0; // typical city two-wheeler speed
+const ROAD_FACTOR: f64 = 1.3; // roads are longer than a straight line
+const PICKUP_SECS: f64 = 120.0; // handover time at the restaurant
+
+/// Straight-line distance between two points on Earth, in km.
+pub fn haversine_km(a: LatLng, b: LatLng) -> f64 {
+    let (lat1, lat2) = (a.lat.to_radians(), b.lat.to_radians());
+    let dlat = lat2 - lat1;
+    let dlng = (b.lng - a.lng).to_radians();
+    let h = (dlat / 2.0).sin().powi(2) + lat1.cos() * lat2.cos() * (dlng / 2.0).sin().powi(2);
+    2.0 * 6371.0 * h.sqrt().asin()
+}
+
+/// (km left on the route, seconds left). None while there is no rider to measure from.
+pub fn eta(status: &str, rider: Option<LatLng>, restaurant: Option<LatLng>, dropoff: LatLng) -> (Option<f64>, Option<i64>) {
+    let (straight_km, extra_secs) = match (status, rider, restaurant) {
+        ("DELIVERED", _, _) => return (Some(0.0), Some(0)),
+        ("PICKED_UP", Some(r), _) => (haversine_km(r, dropoff), 0.0),
+        ("READY", Some(r), Some(rest)) => (haversine_km(r, rest) + haversine_km(rest, dropoff), PICKUP_SECS),
+        _ => return (None, None),
+    };
+    let km = straight_km * ROAD_FACTOR;
+    let secs = km / RIDER_SPEED_KMH * 3600.0 + extra_secs;
+    (Some((km * 1000.0).round() / 1000.0), Some(secs.round() as i64))
+}
+
+/// One SSE event: what the customer sees about their order right now.
+#[derive(serde::Serialize, PartialEq)]
+pub struct Tracking {
+    pub order_id: Uuid,
+    pub status: String,
+    pub payment_status: String,
+    pub rider_id: Option<Uuid>,
+    pub rider_location: Option<LatLng>,
+    pub distance_km: Option<f64>,
+    pub eta_seconds: Option<i64>,
+}
+
+pub async fn tracking_snapshot(pool: &PgPool, redis: &mut ConnectionManager, order_id: Uuid) -> Result<Tracking, AppError>
+{
+    let (status, payment_status, rider_id, drop_lat, drop_lng, rest_lat, rest_lng): (
+        String, String, Option<Uuid>, f64, f64, Option<f64>, Option<f64>,
+    ) = sqlx::query_as(
+        "SELECT o.status, o.payment_status, o.rider_id, o.dropoff_lat, o.dropoff_lng, u.lat, u.lng
+         FROM orders o JOIN users u ON u.id = o.restaurant_id
+         WHERE o.id = $1",
+    )
+    .bind(order_id)
+    .fetch_one(pool)
+    .await?;
+
+    // The rider's last ping, straight from the Redis GEO set
+    let rider_location = match rider_id {
+        Some(rider) => {
+            let pos: Vec<Option<(f64, f64)>> = redis::cmd("GEOPOS").arg(GEO_KEY).arg(rider.to_string()).query_async(redis).await?;
+            pos.into_iter().next().flatten().map(|(lng, lat)| LatLng { lat, lng })
+        }
+        None => None,
+    };
+    let restaurant = rest_lat.zip(rest_lng).map(|(lat, lng)| LatLng { lat, lng });
+    let (distance_km, eta_seconds) = eta(&status, rider_location, restaurant, LatLng { lat: drop_lat, lng: drop_lng });
+    Ok(Tracking { order_id, status, payment_status, rider_id, rider_location, distance_km, eta_seconds })
+}
+
+/// Feeds one SSE connection. Two kinds of events, both with a "type" field in their JSON:
+/// - "status": one per row of the order's timeline (PLACED, PAID, ACCEPTED, READY, OFFERED, ASSIGNED,
+///   PICKED_UP, ...), history first. Read from order_events, so even changes made within the
+///   same second are never skipped.
+/// - "update": the current snapshot (status, rider location, distance, ETA), sent whenever it changes.
+/// Ends after DELIVERED/CANCELLED, or as soon as the client disconnects.
+// shortcut: each stream checks the database once a second (2 small queries per viewer per second);
+// switch to Redis pub/sub pushes when viewers reach the thousands
+pub async fn stream_tracking(
+    pool: PgPool,
+    mut redis: ConnectionManager,
+    order_id: Uuid,
+    tx: tokio::sync::mpsc::Sender<Result<actix_web::web::Bytes, std::convert::Infallible>>,
+)
+{
+    let mut tick = actix_web::rt::time::interval(Duration::from_secs(1));
+    let mut last_event: i64 = 0;
+    let mut last: Option<Tracking> = None;
+    let mut quiet_secs = 0;
+    loop {
+        tick.tick().await;
+        let (mut frames, finished) = match tracking_frames(&pool, &mut redis, order_id, &mut last_event, &mut last).await {
+            Ok(result) => result,
+            Err(e) => {
+                tracing::warn!(error = %e, order = %order_id, "tracking stream stopped");
+                ("event: error\ndata: {\"type\":\"error\",\"error\":\"tracking unavailable\"}\n\n".to_string(), true)
+            }
+        };
+        if frames.is_empty() {
+            quiet_secs += 1;
+            if quiet_secs < 15 {
+                continue;
+            }
+            // A comment line keeps proxies (Cloudflare) from closing an idle stream
+            frames.push_str(": keep-alive\n\n");
+        }
+        quiet_secs = 0;
+        // A failed send means the client has gone away
+        if tx.send(Ok(frames.into())).await.is_err() || finished {
+            break;
+        }
+    }
+}
+
+// The SSE text for everything new since the last call, and whether the order is finished.
+async fn tracking_frames(
+    pool: &PgPool,
+    redis: &mut ConnectionManager,
+    order_id: Uuid,
+    last_event: &mut i64,
+    last: &mut Option<Tracking>,
+) -> Result<(String, bool), AppError>
+{
+    let mut out = String::new();
+    let events: Vec<(i64, String, Option<String>, String)> = sqlx::query_as(
+        "SELECT id, status, note, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')
+         FROM order_events WHERE order_id = $1 AND id > $2 ORDER BY id",
+    )
+    .bind(order_id)
+    .bind(*last_event)
+    .fetch_all(pool)
+    .await?;
+    for (id, kind, note, at) in events {
+        let data = serde_json::json!({ "type": "status", "order_id": order_id, "event": kind, "note": note, "at": at });
+        out.push_str(&format!("event: status\ndata: {data}\n\n"));
+        *last_event = id;
+    }
+
+    let now = tracking_snapshot(pool, redis, order_id).await?;
+    let finished = now.status == "DELIVERED" || now.status == "CANCELLED";
+    if last.as_ref() != Some(&now) {
+        let mut data = serde_json::to_value(&now).map_err(|e| AppError::Internal(e.to_string()))?;
+        data["type"] = "update".into();
+        out.push_str(&format!("event: update\ndata: {data}\n\n"));
+        *last = Some(now);
+    }
+    Ok((out, finished))
+}
+
 // Each test gets a fresh database with the migrations applied
 #[cfg(test)]
 mod tests {
@@ -882,6 +1027,46 @@ mod tests {
             count(&pool, "SELECT count(*) FROM orders WHERE rider_id IS NOT NULL").await,
         );
         assert_eq!(count(&pool, "SELECT count(*) FROM orders WHERE rider_id IS NOT NULL").await, 10, "all 10 slots filled");
+    }
+
+    // ---------- M5 tracking ----------
+
+    #[test]
+    fn haversine_matches_a_known_distance() {
+        // Mumbai CST to Pune station is about 120 km in a straight line
+        let km = haversine_km(LatLng { lat: 18.9400, lng: 72.8353 }, LatLng { lat: 18.5289, lng: 73.8744 });
+        assert!((km - 119.5).abs() < 2.0, "{km}");
+        assert_eq!(haversine_km(HOME, HOME), 0.0);
+    }
+
+    #[test]
+    fn eta_follows_the_order_stage() {
+        let (rest, drop) = (LatLng { lat: 19.07, lng: 72.87 }, LatLng { lat: 19.09, lng: 72.87 });
+        let far = LatLng { lat: 19.05, lng: 72.87 };
+        assert_eq!(eta("PLACED", None, Some(rest), drop), (None, None), "no rider yet");
+        let (km_ready, secs_ready) = eta("READY", Some(far), Some(rest), drop);
+        let (km_picked, secs_picked) = eta("PICKED_UP", Some(rest), Some(rest), drop);
+        assert!(km_ready.unwrap() > km_picked.unwrap(), "before pickup the route goes via the restaurant");
+        assert!(secs_ready.unwrap() > secs_picked.unwrap() + PICKUP_SECS as i64 - 1);
+        // ~2.2 km straight x 1.3 at 20 km/h is about 8.7 minutes
+        assert!((500..550).contains(&secs_picked.unwrap()), "{secs_picked:?}");
+        assert_eq!(eta("DELIVERED", None, None, drop), (Some(0.0), Some(0)));
+    }
+
+    #[sqlx::test]
+    async fn snapshot_shows_rider_and_eta_once_assigned(pool: PgPool) {
+        let mut redis = test_redis(10).await;
+        let rider = rider_at(&pool, &mut redis, 2, LatLng { lat: 19.0750, lng: 72.87 }).await;
+        let order = ready_order(&pool).await;
+        let before = tracking_snapshot(&pool, &mut redis, order).await.unwrap();
+        assert_eq!((before.status.as_str(), before.rider_id, before.eta_seconds), ("READY", None, None));
+
+        dispatch_one(&pool, &mut redis, now_secs()).await.unwrap();
+        let offer = rider_offers(&pool, &as_user(rider, Role::Rider), rider).await.unwrap()[0].0;
+        accept_offer(&pool, &as_user(rider, Role::Rider), rider, offer).await.unwrap();
+        let after = tracking_snapshot(&pool, &mut redis, order).await.unwrap();
+        assert_eq!(after.rider_id, Some(rider));
+        assert!(after.rider_location.is_some() && after.eta_seconds.unwrap() > 0);
     }
 
     #[sqlx::test]

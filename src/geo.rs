@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
-#[derive(Deserialize, Serialize, Validate, Clone, Copy)]
+#[derive(Deserialize, Serialize, Validate, Clone, Copy, PartialEq)]
 pub struct LatLng {
     #[validate(range(min = -90.0, max = 90.0))]
     pub lat: f64,

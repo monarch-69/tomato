@@ -1,4 +1,6 @@
-use actix_web::{HttpRequest, HttpResponse, Responder, get, http::StatusCode, post, routes, web::{Bytes, Data, Json, Path, Query}};
+use actix_web::{FromRequest, HttpRequest, HttpResponse, Responder, get, http::StatusCode, post, routes, web::{Bytes, Data, Json, Path, Query}};
+use serde::Deserialize;
+use tokio_stream::wrappers::ReceiverStream;
 use serde_json::json;
 use uuid::Uuid;
 use validator::Validate;
@@ -10,7 +12,8 @@ use crate::{
     geo::LatLng,
     helpers::{
         accept_offer, change_status, check_restaurant_exists, fetch_order, get_total, handle_dropoff, insert_order,
-        nearby_riders, now_secs, process_payment, record_location, request_hash, rider_offers, verify_signature, MAX_GEO_LAT,
+        nearby_riders, now_secs, process_payment, record_location, request_hash, rider_offers, stream_tracking,
+        verify_signature, MAX_GEO_LAT,
     },
     schemas::{NearbyQuery, Order, PaymentEvent, StatusReq},
 };
@@ -176,6 +179,36 @@ pub async fn accept_rider_offer(
     let (rider, offer) = path.into_inner();
     let order = accept_offer(&state.db_conn_pool, &auth, rider, offer).await?;
     Ok(HttpResponse::Ok().json(order))
+}
+
+#[derive(Deserialize)]
+pub struct TokenQuery {
+    token: Option<String>,
+}
+
+#[get("/api/orders/{id}/track")]
+pub async fn track_order(
+    req: HttpRequest,
+    id: Path<Uuid>,
+    query: Query<TokenQuery>,
+    state: Data<AppState>
+) -> Result<HttpResponse, AppError>
+{
+    // Browsers' EventSource cannot send headers, so this route also takes ?token=
+    let auth = match AuthUser::extract(&req).await {
+        Ok(auth) => auth,
+        Err(_) => state.jwt.verify(query.token.as_deref().ok_or(AppError::Unauthorized)?)?,
+    };
+    let order_id = id.into_inner();
+    fetch_order(&state.db_conn_pool, &auth, order_id).await?; // 404 unless it is theirs
+
+    let (tx, rx) = tokio::sync::mpsc::channel(16);
+    actix_web::rt::spawn(stream_tracking(state.db_conn_pool.clone(), state.redis_conn_man.clone(), order_id, tx));
+    Ok(HttpResponse::Ok()
+        .content_type("text/event-stream")
+        .insert_header(("Cache-Control", "no-cache"))
+        .insert_header(("X-Accel-Buffering", "no"))
+        .streaming(ReceiverStream::new(rx)))
 }
 
 #[routes]
