@@ -99,7 +99,8 @@
 
 <script type="module">
 const $ = s => document.querySelector(s);
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const lessMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let calm = lessMotion;                            // with that setting the city waits for a click on Play or Start
 [...'Tomato'].forEach((c, i) => {
   const el = document.createElement('span');
   el.textContent = c; el.ariaHidden = 'true'; el.style.animationDelay = i * .09 + 's';
@@ -290,7 +291,7 @@ function onUpdate(o, d) {
 const until = (o, test) => new Promise((done, fail) => {
   if (o.last && test(o.last)) return done(o.last);
   o.waiting.push({ test, done });
-  setTimeout(() => fail(new Error('the tracking stream went quiet')), 30000);
+  setTimeout(() => fail(new Error('the tracking stream went quiet')), 60000); // longer than one 30 s offer
 });
 
 async function accept(r, o) {
@@ -331,9 +332,11 @@ async function findRestaurants(customers) {
   const tests = await Promise.all(restaurants.map(async (restaurant, i) => {
     const o = newOrder(0, { finding: true, restaurant, customer: customers[i] });
     await placeOrder(o, toGeo(C)); track(o); await pay(o);
-    await setStatus(o, 'ACCEPTED', restaurant.token); await setStatus(o, 'READY', restaurant.token);
+    await setStatus(o, 'ACCEPTED', restaurant.token);
     return o;
   }));
+  // One READY at a time: orders that get ready together can all be offered to one rider, who has room for only 2
+  for (const o of tests) { await setStatus(o, 'READY', o.restaurant.token); await until(o, u => u.rider_id); }
   const read = async p => {
     await pingAll(p);
     return (await Promise.all(tests.map(o => until(o, u => u.rider_id && samePlace(u.rider_location, toGeo(p)))))).map(u => u.distance_km);
@@ -399,7 +402,7 @@ async function runDemo() {
 
 $('#start').onclick = async () => {
   $('#start').disabled = true; $('#start').textContent = 'Demo running';
-  if (paused) $('#pause').click();
+  setPlaying(true);
   try { await runDemo(); }
   catch (e) {
     say(e.status === 404 && phase === 'idle'
@@ -409,7 +412,13 @@ $('#start').onclick = async () => {
   phase = 'idle';
   $('#start').disabled = false; $('#start').textContent = 'Run it again';
 };
-$('#pause').onclick = () => { paused = !paused; $('#pause').textContent = paused ? 'Play' : 'Pause'; };
+function setPlaying(on) {
+  paused = !on;
+  if (on) calm = false;
+  $('#pause').textContent = on ? 'Pause' : 'Play';
+}
+$('#pause').onclick = () => setPlaying(paused || calm);
+if (calm) $('#pause').textContent = 'Play';
 
 /* ---------- 6. Text on the page ---------- */
 const say = text => { $('#say').textContent = text; };
@@ -659,7 +668,7 @@ async function startScene() {
     const dt = Math.min((now - last) / 1000, .1);
     last = now;
     if (!paused) t += dt;
-    const swing = calm ? 0 : Math.sin(t * .09) * .22;
+    const swing = lessMotion ? 0 : Math.sin(t * .09) * .22;
     v.set(Math.sin(Math.PI / 4 + swing), 1.02, Math.cos(Math.PI / 4 + swing)).normalize().multiplyScalar(48 * fit);
     camera.position.copy(v); camera.lookAt(0, -1.1, 0);
 
